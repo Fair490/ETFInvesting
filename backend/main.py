@@ -120,9 +120,30 @@ def api_history(ticker: str) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(e))
 
 
+_CACHED_BACKTEST: Optional[Dict[str, Any]] = None
+_CACHED_SWEEPS: Optional[Dict[str, Any]] = None
+
+
+def _clean_json_floats(obj: Any) -> Any:
+    """Recursively converts NaN and Infinity floats to None for valid JSON serialization."""
+    if isinstance(obj, float):
+        if np.isnan(obj) or np.isinf(obj):
+            return None
+        return obj
+    elif isinstance(obj, dict):
+        return {k: _clean_json_floats(v) for k, v in obj.items()}
+    elif isinstance(obj, (list, tuple)):
+        return [_clean_json_floats(v) for v in obj]
+    return obj
+
+
 @app.get("/api/backtest")
-def api_backtest() -> Dict[str, Any]:
+def api_backtest(force: bool = False) -> Dict[str, Any]:
     """Runs a backtest simulation and returns equity curve, trades, and summary metrics."""
+    global _CACHED_BACKTEST
+    if _CACHED_BACKTEST is not None and not force:
+        return _CACHED_BACKTEST
+
     try:
         cfg = load_config("config/strategy_v1.yaml")
         universe_df = pd.read_csv(cfg.universe.file)
@@ -148,17 +169,25 @@ def api_backtest() -> Dict[str, Any]:
         eq_records = results["equity_df"].reset_index()
         eq_records["date"] = eq_records["date"].dt.strftime("%Y-%m-%d")
         eq_records["bench_equity"] = bench_equity.values
+        eq_records = eq_records.replace({np.nan: None})
 
         trades_recs = results["trades_df"].copy()
         if not trades_recs.empty:
             trades_recs["entry_date"] = trades_recs["entry_date"].dt.strftime("%Y-%m-%d")
             trades_recs["exit_date"] = trades_recs["exit_date"].dt.strftime("%Y-%m-%d")
+            trades_recs = trades_recs.replace({np.nan: None})
 
-        return {
-            "metrics": metrics,
-            "equity_curve": eq_records[["date", "equity", "cash", "positions_val", "bench_equity"]].to_dict(orient="records"),
-            "trades": trades_recs.to_dict(orient="records") if not trades_recs.empty else []
+        clean_metrics = _clean_json_floats(metrics)
+        clean_trades = _clean_json_floats(trades_recs.to_dict(orient="records") if not trades_recs.empty else [])
+        clean_equity = _clean_json_floats(eq_records[["date", "equity", "cash", "positions_val", "bench_equity"]].to_dict(orient="records"))
+
+        response_payload = {
+            "metrics": clean_metrics,
+            "equity_curve": clean_equity,
+            "trades": clean_trades
         }
+        _CACHED_BACKTEST = response_payload
+        return response_payload
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -166,11 +195,19 @@ def api_backtest() -> Dict[str, Any]:
 
 
 @app.get("/api/sweeps")
-def api_sweeps() -> Dict[str, Any]:
+def api_sweeps(force: bool = False) -> Dict[str, Any]:
     """Runs parameter sweeps and returns comparison results."""
+    global _CACHED_SWEEPS
+    if _CACHED_SWEEPS is not None and not force:
+        return _CACHED_SWEEPS
+
     try:
         df_sweeps = run_all_sweeps()
-        return {"results": df_sweeps.to_dict(orient="records")}
+        df_clean = df_sweeps.replace({np.nan: None})
+        clean_results = _clean_json_floats(df_clean.to_dict(orient="records"))
+        payload = {"results": clean_results}
+        _CACHED_SWEEPS = payload
+        return payload
     except Exception as e:
         import traceback
         traceback.print_exc()

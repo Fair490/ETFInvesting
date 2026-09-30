@@ -11,39 +11,47 @@ let isScanning = false;
 let isBacktesting = false;
 let isSweeping = false;
 
-// DOM Elements
-const backendStatusDot = document.getElementById('backendStatusDot');
-const backendStatusText = document.getElementById('backendStatusText');
-const btnScan = document.getElementById('btnScan');
-const iconScan = document.getElementById('iconScan');
-const btnRunBacktest = document.getElementById('btnRunBacktest');
-const iconBacktest = document.getElementById('iconBacktest');
-const btnRunSweeps = document.getElementById('btnRunSweeps');
-const iconSweeps = document.getElementById('iconSweeps');
-const searchInput = document.getElementById('searchInput');
-const chartModal = document.getElementById('chartModal');
-const modalCloseBtn = document.getElementById('modalCloseBtn');
-
-// Initialize Lucide icons
+// DOM Helpers
 function renderIcons() {
-  createIcons({ icons });
+  try {
+    createIcons({ icons });
+  } catch (err) {
+    console.warn('Lucide icon render error:', err);
+  }
+}
+
+// Formatting utilities with fallback
+function fmtNum(val, decimals = 2, fallback = '—') {
+  if (val === null || val === undefined || isNaN(Number(val))) return fallback;
+  return Number(val).toFixed(decimals);
+}
+
+function fmtPct(val, decimals = 1, fallback = '—') {
+  if (val === null || val === undefined || isNaN(Number(val))) return fallback;
+  return (Number(val) * 100).toFixed(decimals) + '%';
+}
+
+function fmtCurrency(val, fallback = '—') {
+  if (val === null || val === undefined || isNaN(Number(val))) return fallback;
+  return '₹' + Number(val).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 }
 
 // Health check
 async function checkBackendHealth() {
+  const dot = document.getElementById('backendStatusDot');
+  const text = document.getElementById('backendStatusText');
   try {
     const res = await fetch('/api/health');
     if (res.ok) {
-      const data = await res.json();
-      backendStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-      backendStatusText.textContent = 'Backend Connected (:8000)';
+      if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+      if (text) text.textContent = 'Backend Connected (:8000)';
       return true;
     }
   } catch {
-    // ignore
+    // network failure
   }
-  backendStatusDot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-pulse';
-  backendStatusText.textContent = 'Backend Offline (Start uvicorn)';
+  if (dot) dot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-pulse';
+  if (text) text.textContent = 'Backend Offline (Start uvicorn)';
   return false;
 }
 
@@ -51,12 +59,16 @@ async function checkBackendHealth() {
 async function loadScannerData() {
   if (isScanning) return;
   isScanning = true;
-  if (iconScan) iconScan.classList.add('animate-spin');
+
+  const btn = document.getElementById('btnScan');
+  const icon = document.getElementById('iconScan');
+  if (icon) icon.classList.add('animate-spin');
+  if (btn) btn.classList.add('opacity-75');
 
   try {
-    const isOnline = await checkBackendHealth();
+    await checkBackendHealth();
     const res = await fetch('/api/scan');
-    if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to load scan`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to load scanner data`);
     const data = await res.json();
 
     allRankings = data.rankings || [];
@@ -67,9 +79,9 @@ async function loadScannerData() {
     const elQual = document.getElementById('statQualified');
     const elReg = document.getElementById('regimeBadge');
 
-    if (elUniv) elUniv.textContent = `${data.total_universe} ETFs`;
-    if (elRanked) elRanked.textContent = data.ranked_count;
-    if (elQual) elQual.textContent = data.qualified_count;
+    if (elUniv) elUniv.textContent = `${data.total_universe || 34} ETFs`;
+    if (elRanked) elRanked.textContent = data.ranked_count ?? '—';
+    if (elQual) elQual.textContent = data.qualified_count ?? '—';
 
     if (elReg) {
       if (data.regime_ok) {
@@ -96,7 +108,8 @@ async function loadScannerData() {
     }
   } finally {
     isScanning = false;
-    if (iconScan) iconScan.classList.remove('animate-spin');
+    if (icon) icon.classList.remove('animate-spin');
+    if (btn) btn.classList.remove('opacity-75');
     renderIcons();
   }
 }
@@ -152,7 +165,7 @@ function renderActionSheet(data) {
           ${sells.map(s => `
             <span class="px-2.5 py-1 bg-rose-600/20 text-rose-300 font-bold rounded-lg text-xs border border-rose-500/40 flex items-center space-x-1.5">
               <span>${s.ticker}</span>
-              <span class="text-[10px] text-rose-400/80 font-normal">(${s.reason})</span>
+              <span class="text-[10px] text-rose-400/80 font-normal">(${s.reason || 'Exit'})</span>
             </span>
           `).join('')}
         </div>
@@ -174,6 +187,7 @@ function renderRankingsTable() {
   const tbody = document.getElementById('rankingsTableBody');
   if (!tbody) return;
 
+  const searchInput = document.getElementById('searchInput');
   const searchVal = (searchInput ? searchInput.value : '').toLowerCase().trim();
 
   let list = [...allRankings];
@@ -209,11 +223,11 @@ function renderRankingsTable() {
     return;
   }
 
-  const fmtPct = (v) => {
-    if (v === null || v === undefined) return '—';
-    const num = (v * 100).toFixed(1);
-    const color = v > 0 ? 'text-emerald-400' : (v < 0 ? 'text-rose-400' : 'text-gray-400');
-    return `<span class="${color}">${v > 0 ? '+' : ''}${num}%</span>`;
+  const fmtRet = (v) => {
+    if (v === null || v === undefined || isNaN(Number(v))) return '—';
+    const num = (Number(v) * 100).toFixed(1);
+    const color = Number(v) > 0 ? 'text-emerald-400' : (Number(v) < 0 ? 'text-rose-400' : 'text-gray-400');
+    return `<span class="${color}">${Number(v) > 0 ? '+' : ''}${num}%</span>`;
   };
 
   tbody.innerHTML = list.map(item => {
@@ -228,7 +242,7 @@ function renderRankingsTable() {
       item.positive_6m_return ? 'Y' : 'N'
     ].join('');
 
-    const adtvCr = item.adtv_63 ? (item.adtv_63 / 1e7).toFixed(1) : '—';
+    const adtvCr = item.adtv_63 ? (Number(item.adtv_63) / 1e7).toFixed(1) : '—';
 
     return `
       <tr class="hover:bg-dark-700/50 transition cursor-pointer group" data-ticker="${item.ticker}">
@@ -240,12 +254,12 @@ function renderRankingsTable() {
           </div>
           <div class="text-[10px] text-gray-400">${item.theme || '—'} • ${item.asset_class || '—'}</div>
         </td>
-        <td class="py-2.5 px-3 text-right">${fmtPct(item.R_1m)}</td>
-        <td class="py-2.5 px-3 text-right">${fmtPct(item.R_3m)}</td>
-        <td class="py-2.5 px-3 text-right">${fmtPct(item.R_6m)}</td>
-        <td class="py-2.5 px-3 text-right">${fmtPct(item.R_12m)}</td>
-        <td class="py-2.5 px-3 text-right text-gray-300">${item.vol_6m ? (item.vol_6m * 100).toFixed(1) + '%' : '—'}</td>
-        <td class="py-2.5 px-3 text-right font-bold text-cyan-400">${item.score !== null && item.score !== undefined ? item.score.toFixed(2) : '—'}</td>
+        <td class="py-2.5 px-3 text-right">${fmtRet(item.R_1m)}</td>
+        <td class="py-2.5 px-3 text-right">${fmtRet(item.R_3m)}</td>
+        <td class="py-2.5 px-3 text-right">${fmtRet(item.R_6m)}</td>
+        <td class="py-2.5 px-3 text-right">${fmtRet(item.R_12m)}</td>
+        <td class="py-2.5 px-3 text-right text-gray-300">${item.vol_6m !== null && item.vol_6m !== undefined ? (Number(item.vol_6m) * 100).toFixed(1) + '%' : '—'}</td>
+        <td class="py-2.5 px-3 text-right font-bold text-cyan-400">${item.score !== null && item.score !== undefined ? Number(item.score).toFixed(2) : '—'}</td>
         <td class="py-2.5 px-3 text-right text-gray-300">₹${adtvCr} Cr</td>
         <td class="py-2.5 px-3 text-center font-bold tracking-widest text-[11px] ${fCodes === 'YYYYY' ? 'text-emerald-400' : 'text-gray-500'}">${fCodes}</td>
         <td class="py-2.5 px-3 text-center">
@@ -270,39 +284,101 @@ function renderRankingsTable() {
 }
 
 // 2. BACKTEST ENGINE
-async function loadBacktest() {
-  if (isBacktesting) return;
+async function loadBacktest(force = false) {
+  if (isBacktesting) {
+    console.log('Backtest already running, waiting for response...');
+    return;
+  }
   isBacktesting = true;
-  if (iconBacktest) iconBacktest.classList.add('animate-spin');
+
+  const btn = document.getElementById('btnRunBacktest');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `
+      <span class="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin inline-block mr-1.5"></span>
+      <span>Simulating...</span>
+    `;
+  }
+
+  const cardsContainer = document.getElementById('btMetricCards');
+  const tbody = document.getElementById('tradesTableBody');
+
+  // Show active progress state if this is the first load or explicit re-run
+  if (!equityChartInstance || force) {
+    if (cardsContainer) {
+      cardsContainer.innerHTML = `
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow animate-pulse">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Strategy CAGR</div>
+          <div class="text-xl font-bold text-emerald-400 mt-0.5">Computing...</div>
+          <div class="text-[10px] text-gray-500 mt-1">Simulating daily event loop</div>
+        </div>
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow animate-pulse">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Max Drawdown</div>
+          <div class="text-xl font-bold text-rose-400 mt-0.5">Computing...</div>
+          <div class="text-[10px] text-gray-500 mt-1">Trailing stop checks</div>
+        </div>
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow animate-pulse">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Risk-Adjusted</div>
+          <div class="text-xl font-bold text-white mt-0.5">Computing...</div>
+          <div class="text-[10px] text-gray-500 mt-1">Sharpe & Calmar</div>
+        </div>
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow animate-pulse">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate / Trades</div>
+          <div class="text-xl font-bold text-cyan-400 mt-0.5">Computing...</div>
+          <div class="text-[10px] text-gray-500 mt-1">65+ trades evaluation</div>
+        </div>
+      `;
+    }
+
+    if (tbody) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" class="text-center py-10 text-emerald-400">
+            <div class="flex flex-col items-center justify-center space-y-2">
+              <div class="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+              <span class="font-medium text-xs">Simulating daily fills and trailing stops (2019–2026)...</span>
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+  }
 
   try {
-    const res = await fetch('/api/backtest');
-    if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to run backtest`);
+    const url = '/api/backtest' + (force ? '?force=true' : '');
+    const res = await fetch(url);
+    if (!res.ok) {
+      const errDetail = await res.text();
+      throw new Error(`HTTP ${res.status}: ${errDetail}`);
+    }
     const data = await res.json();
     const m = data.metrics || {};
+    const tm = m.trade_metrics || {};
 
-    const container = document.getElementById('btMetricCards');
-    if (container) {
-      container.innerHTML = `
+    const nTrades = tm.total_trades ?? tm.n_trades ?? 0;
+    const pf = tm.profit_factor ?? tm.payoff_ratio ?? null;
+
+    if (cardsContainer) {
+      cardsContainer.innerHTML = `
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Strategy CAGR</div>
-          <div class="text-xl font-bold text-emerald-400 mt-0.5">${(m.cagr * 100).toFixed(2)}%</div>
-          <div class="text-[10px] text-gray-500 mt-1">Total Return: ${(m.total_return * 100).toFixed(1)}%</div>
+          <div class="text-xl font-bold text-emerald-400 mt-0.5">${fmtPct(m.cagr, 2)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">Total Return: ${fmtPct(m.total_return, 1)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Max Drawdown</div>
-          <div class="text-xl font-bold text-rose-400 mt-0.5">${(m.max_drawdown * 100).toFixed(2)}%</div>
-          <div class="text-[10px] text-gray-500 mt-1">Daily VaR 95%: ${(m.daily_var_95 * 100).toFixed(2)}%</div>
+          <div class="text-xl font-bold text-rose-400 mt-0.5">${fmtPct(m.max_drawdown, 2)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">Avg Drawdown: ${fmtPct(m.avg_drawdown, 2)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Risk-Adjusted</div>
-          <div class="text-xl font-bold text-white mt-0.5">Sharpe ${m.sharpe ? m.sharpe.toFixed(2) : '—'}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Calmar: ${m.calmar ? m.calmar.toFixed(2) : '—'} • Sortino: ${m.sortino ? m.sortino.toFixed(2) : '—'}</div>
+          <div class="text-xl font-bold text-white mt-0.5">Sharpe ${fmtNum(m.sharpe, 2)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">Calmar: ${fmtNum(m.calmar, 2)} • Sortino: ${fmtNum(m.sortino, 2)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate / Trades</div>
-          <div class="text-xl font-bold text-cyan-400 mt-0.5">${m.trade_metrics ? (m.trade_metrics.hit_rate * 100).toFixed(1) : '—'}%</div>
-          <div class="text-[10px] text-gray-500 mt-1">${m.trade_metrics ? m.trade_metrics.total_trades : '0'} Trades • PF: ${m.trade_metrics ? m.trade_metrics.profit_factor.toFixed(2) : '—'}</div>
+          <div class="text-xl font-bold text-cyan-400 mt-0.5">${fmtPct(tm.hit_rate, 1)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">${nTrades} Trades • PF: ${fmtNum(pf, 2)}</div>
         </div>
       `;
     }
@@ -310,10 +386,25 @@ async function loadBacktest() {
     renderEquityChart(data.equity_curve || []);
     renderTradesTable(data.trades || []);
   } catch (err) {
-    console.error('Backtest error:', err);
+    console.error('Backtest execution error:', err);
+    if (cardsContainer) {
+      cardsContainer.innerHTML = `
+        <div class="col-span-full p-4 bg-rose-950/30 border border-rose-500/40 rounded-xl text-xs text-rose-300">
+          <div class="font-bold text-sm text-rose-400 mb-1">Backtest Simulation Failed</div>
+          <div>${err.message}</div>
+          <div class="mt-2 text-[11px] text-gray-400">Make sure the backend is running at http://127.0.0.1:8000 and data is cached.</div>
+        </div>
+      `;
+    }
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="6" class="text-center py-6 text-rose-400 text-xs">Error: ${err.message}</td></tr>`;
+    }
   } finally {
     isBacktesting = false;
-    if (iconBacktest) iconBacktest.classList.remove('animate-spin');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<i data-lucide="play" class="w-4 h-4" id="iconBacktest"></i><span>Run Simulation</span>`;
+    }
     renderIcons();
   }
 }
@@ -322,66 +413,73 @@ function renderEquityChart(curve) {
   const canvas = document.getElementById('equityChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  if (equityChartInstance) equityChartInstance.destroy();
+  if (equityChartInstance) {
+    equityChartInstance.destroy();
+    equityChartInstance = null;
+  }
 
-  equityChartInstance = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: curve.map(c => c.date),
-      datasets: [
-        {
-          label: 'Strategy Equity (₹)',
-          data: curve.map(c => c.equity),
-          borderColor: '#10b981',
-          backgroundColor: 'rgba(16, 185, 129, 0.05)',
-          borderWidth: 2,
-          pointRadius: 0,
-          fill: true,
-          tension: 0.1
-        },
-        {
-          label: 'Benchmark Nifty 500 (₹)',
-          data: curve.map(c => c.bench_equity),
-          borderColor: '#6b7280',
-          borderWidth: 1.5,
-          pointRadius: 0,
-          borderDash: [4, 4],
-          tension: 0.1
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: {
-        mode: 'index',
-        intersect: false,
-      },
-      plugins: {
-        legend: {
-          display: false
-        },
-        tooltip: {
-          callbacks: {
-            label: (ctx) => `${ctx.dataset.label}: ₹${Number(ctx.raw).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+  try {
+    equityChartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: curve.map(c => c.date),
+        datasets: [
+          {
+            label: 'Strategy Equity (₹)',
+            data: curve.map(c => c.equity),
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.05)',
+            borderWidth: 2,
+            pointRadius: 0,
+            fill: true,
+            tension: 0.1
+          },
+          {
+            label: 'Benchmark Nifty 500 (₹)',
+            data: curve.map(c => c.bench_equity),
+            borderColor: '#6b7280',
+            borderWidth: 1.5,
+            pointRadius: 0,
+            borderDash: [4, 4],
+            tension: 0.1
           }
-        }
+        ]
       },
-      scales: {
-        x: {
-          grid: { color: 'rgba(55,65,81,0.2)' },
-          ticks: { color: '#9ca3af', maxTicksLimit: 8 }
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: {
+          mode: 'index',
+          intersect: false,
         },
-        y: {
-          grid: { color: 'rgba(55,65,81,0.2)' },
-          ticks: {
-            color: '#9ca3af',
-            callback: (v) => '₹' + (v / 100000).toFixed(1) + 'L'
+        plugins: {
+          legend: {
+            display: false
+          },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label}: ₹${Number(ctx.raw).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { color: 'rgba(55,65,81,0.2)' },
+            ticks: { color: '#9ca3af', maxTicksLimit: 8 }
+          },
+          y: {
+            grid: { color: 'rgba(55,65,81,0.2)' },
+            ticks: {
+              color: '#9ca3af',
+              callback: (v) => '₹' + (v / 100000).toFixed(1) + 'L'
+            }
           }
         }
       }
-    }
-  });
+    });
+  } catch (err) {
+    console.error('Error rendering equity chart:', err);
+  }
 }
 
 function renderTradesTable(trades) {
@@ -394,15 +492,19 @@ function renderTradesTable(trades) {
   }
 
   tbody.innerHTML = trades.slice(-30).reverse().map(tr => {
-    const isWin = tr.net_return >= 0;
+    const netRet = Number(tr.net_return || 0);
+    const isWin = netRet >= 0;
+    const entryP = Number(tr.entry_price || 0);
+    const exitP = Number(tr.exit_price || 0);
+
     return `
       <tr class="hover:bg-dark-700/50 transition">
         <td class="py-2.5 px-3 font-bold text-white">${tr.ticker}</td>
-        <td class="py-2.5 px-3 text-gray-400">${tr.entry_date} <span class="text-gray-500">@ ₹${tr.entry_price.toFixed(2)}</span></td>
-        <td class="py-2.5 px-3 text-gray-400">${tr.exit_date} <span class="text-gray-500">@ ₹${tr.exit_price.toFixed(2)}</span></td>
-        <td class="py-2.5 px-3 text-right text-gray-300">${tr.holding_days}d</td>
+        <td class="py-2.5 px-3 text-gray-400">${tr.entry_date} <span class="text-gray-500">@ ₹${entryP.toFixed(2)}</span></td>
+        <td class="py-2.5 px-3 text-gray-400">${tr.exit_date} <span class="text-gray-500">@ ₹${exitP.toFixed(2)}</span></td>
+        <td class="py-2.5 px-3 text-right text-gray-300">${tr.holding_days || 0}d</td>
         <td class="py-2.5 px-3 text-right font-bold ${isWin ? 'text-emerald-400' : 'text-rose-400'}">
-          ${isWin ? '+' : ''}${(tr.net_return * 100).toFixed(2)}%
+          ${isWin ? '+' : ''}${(netRet * 100).toFixed(2)}%
         </td>
         <td class="py-2.5 px-3 text-gray-400 text-xs">${tr.exit_reason || '—'}</td>
       </tr>
@@ -411,10 +513,18 @@ function renderTradesTable(trades) {
 }
 
 // 3. PARAMETER SWEEPS
-async function loadSweeps() {
+async function loadSweeps(force = false) {
   if (isSweeping) return;
   isSweeping = true;
-  if (iconSweeps) iconSweeps.classList.add('animate-spin');
+
+  const btn = document.getElementById('btnRunSweeps');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `
+      <span class="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin inline-block mr-1.5"></span>
+      <span>Evaluating Sweeps...</span>
+    `;
+  }
 
   const tbody = document.getElementById('sweepsTableBody');
   if (tbody) {
@@ -431,7 +541,8 @@ async function loadSweeps() {
   }
 
   try {
-    const res = await fetch('/api/sweeps');
+    const url = '/api/sweeps' + (force ? '?force=true' : '');
+    const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to load sweeps`);
     const data = await res.json();
     const results = data.results || [];
@@ -444,18 +555,20 @@ async function loadSweeps() {
     if (tbody) {
       tbody.innerHTML = results.map(r => {
         const isBaseline = r.experiment_id === 'Baseline';
+        const cagrVal = Number(r.cagr || 0);
+        const maxDdVal = Number(r.max_drawdown || 0);
         return `
           <tr class="hover:bg-dark-700/50 transition ${isBaseline ? 'bg-emerald-950/20 font-bold border-l-2 border-emerald-500' : ''}">
             <td class="py-2.5 px-3 text-white flex items-center space-x-2">
               <span>${r.experiment_id}</span>
               ${isBaseline ? '<span class="text-[9px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-mono">DEFAULT</span>' : ''}
             </td>
-            <td class="py-2.5 px-3 text-right font-bold ${r.cagr >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${(r.cagr * 100).toFixed(2)}%</td>
-            <td class="py-2.5 px-3 text-right text-rose-400">${(r.max_drawdown * 100).toFixed(2)}%</td>
-            <td class="py-2.5 px-3 text-right font-bold text-white">${r.sharpe ? r.sharpe.toFixed(2) : '—'}</td>
-            <td class="py-2.5 px-3 text-right text-cyan-400">${r.calmar ? r.calmar.toFixed(2) : '—'}</td>
-            <td class="py-2.5 px-3 text-right text-gray-300">${r.n_trades || r.trades || '—'}</td>
-            <td class="py-2.5 px-3 text-right text-emerald-400">${r.hit_rate ? (r.hit_rate * 100).toFixed(1) + '%' : '—'}</td>
+            <td class="py-2.5 px-3 text-right font-bold ${cagrVal >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(r.cagr, 2)}</td>
+            <td class="py-2.5 px-3 text-right text-rose-400">${fmtPct(r.max_drawdown, 2)}</td>
+            <td class="py-2.5 px-3 text-right font-bold text-white">${fmtNum(r.sharpe, 2)}</td>
+            <td class="py-2.5 px-3 text-right text-cyan-400">${fmtNum(r.calmar, 2)}</td>
+            <td class="py-2.5 px-3 text-right text-gray-300">${r.n_trades ?? r.trades ?? '—'}</td>
+            <td class="py-2.5 px-3 text-right text-emerald-400">${fmtPct(r.hit_rate, 1)}</td>
           </tr>
         `;
       }).join('');
@@ -467,7 +580,10 @@ async function loadSweeps() {
     }
   } finally {
     isSweeping = false;
-    if (iconSweeps) iconSweeps.classList.remove('animate-spin');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<i data-lucide="play" class="w-4 h-4" id="iconSweeps"></i><span>Run All Sweeps</span>`;
+    }
     renderIcons();
   }
 }
@@ -484,26 +600,30 @@ async function openEtfModal(ticker) {
     badge.textContent = `${match.theme || '—'} • ${match.asset_class || '—'}`;
   }
 
-  modal.classList.remove('hidden');
+  if (modal) modal.classList.remove('hidden');
 
   try {
     const res = await fetch(`/api/history/${ticker}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
-    const lastClose = data.close[data.close.length - 1];
-    const lastSma150 = data.sma_150[data.sma_150.length - 1];
-    const lastSma200 = data.sma_200[data.sma_200.length - 1];
-    const lastHigh52 = data.high_52w[data.high_52w.length - 1];
+    const lastClose = data.close ? data.close[data.close.length - 1] : null;
+    const lastSma150 = data.sma_150 ? data.sma_150[data.sma_150.length - 1] : null;
+    const lastSma200 = data.sma_200 ? data.sma_200[data.sma_200.length - 1] : null;
+    const lastHigh52 = data.high_52w ? data.high_52w[data.high_52w.length - 1] : null;
 
-    document.getElementById('modalCloseVal').textContent = lastClose ? `₹${lastClose.toFixed(2)}` : '—';
-    document.getElementById('modalSma150Val').textContent = lastSma150 ? `₹${lastSma150.toFixed(2)}` : '—';
-    document.getElementById('modalSma200Val').textContent = lastSma200 ? `₹${lastSma200.toFixed(2)}` : '—';
-    document.getElementById('modalHigh52Val').textContent = lastHigh52 ? `₹${lastHigh52.toFixed(2)}` : '—';
+    document.getElementById('modalCloseVal').textContent = lastClose ? `₹${Number(lastClose).toFixed(2)}` : '—';
+    document.getElementById('modalSma150Val').textContent = lastSma150 ? `₹${Number(lastSma150).toFixed(2)}` : '—';
+    document.getElementById('modalSma200Val').textContent = lastSma200 ? `₹${Number(lastSma200).toFixed(2)}` : '—';
+    document.getElementById('modalHigh52Val').textContent = lastHigh52 ? `₹${Number(lastHigh52).toFixed(2)}` : '—';
 
     const canvas = document.getElementById('etfModalChart');
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    if (etfModalChartInstance) etfModalChartInstance.destroy();
+    if (etfModalChartInstance) {
+      etfModalChartInstance.destroy();
+      etfModalChartInstance = null;
+    }
 
     etfModalChartInstance = new Chart(ctx, {
       type: 'line',
@@ -613,15 +733,15 @@ function switchView(target) {
   });
 
   if (target === 'backtest' && !equityChartInstance) {
-    loadBacktest();
+    loadBacktest(false);
   }
-  if (target === 'sweeps' && (!document.getElementById('sweepsTableBody').querySelector('tr[class*="hover"]'))) {
-    loadSweeps();
+  if (target === 'sweeps' && (!document.getElementById('sweepsTableBody')?.querySelector('tr[class*="hover"]'))) {
+    loadSweeps(false);
   }
 }
 
-// Event Listeners
-document.addEventListener('DOMContentLoaded', () => {
+// Event Listeners Initialization
+function initApp() {
   renderIcons();
   checkBackendHealth();
   loadScannerData();
@@ -636,15 +756,29 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('tabBtnGuide')?.addEventListener('click', () => switchView('guide'));
 
   // Action buttons
-  btnScan?.addEventListener('click', loadScannerData);
-  btnRunBacktest?.addEventListener('click', loadBacktest);
-  btnRunSweeps?.addEventListener('click', loadSweeps);
+  document.getElementById('btnScan')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    loadScannerData();
+  });
+
+  document.getElementById('btnRunBacktest')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    loadBacktest(true); // force re-simulation
+  });
+
+  document.getElementById('btnRunSweeps')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    loadSweeps(true); // force re-sweep
+  });
 
   // Modal events
-  modalCloseBtn?.addEventListener('click', closeEtfModal);
-  chartModal?.addEventListener('click', (e) => {
-    if (e.target === chartModal) closeEtfModal();
-  });
+  document.getElementById('modalCloseBtn')?.addEventListener('click', closeEtfModal);
+  const chartModal = document.getElementById('chartModal');
+  if (chartModal) {
+    chartModal.addEventListener('click', (e) => {
+      if (e.target === chartModal) closeEtfModal();
+    });
+  }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeEtfModal();
   });
@@ -662,7 +796,13 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Search input
-  searchInput?.addEventListener('input', () => {
+  document.getElementById('searchInput')?.addEventListener('input', () => {
     renderRankingsTable();
   });
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
+}
