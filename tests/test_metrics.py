@@ -5,7 +5,7 @@ Unit tests for metrics.py
 import numpy as np
 import pandas as pd
 
-from src.metrics import (
+from backend.metrics import (
     compute_cagr,
     compute_drawdown_metrics,
     compute_trade_metrics,

@@ -1,7 +1,7 @@
 """
 Scanner mode: Run on latest market data, rank ETF universe, evaluate qualification filters,
 and produce a Buy / Hold / Sell action list.
-CLI: python -m src.scanner --config config/strategy_v1.yaml [--holdings holdings.csv]
+CLI: python -m backend.scanner --config config/strategy_v1.yaml [--holdings holdings.csv]
 """
 
 import argparse
@@ -14,7 +14,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from .config import StrategyConfig, load_config
+from .config import StrategyConfig, load_config, resolve_path
 from .data import CacheManager, align_universe, download_ticker, validate_series
 from .filters import check_regime, evaluate_etf_filters
 from .indicators import compute_all_indicators
@@ -33,7 +33,7 @@ console = Console()
 
 
 def load_universe(universe_path: str = "config/universe.csv") -> pd.DataFrame:
-    p = Path(universe_path)
+    p = resolve_path(universe_path)
     if not p.exists():
         raise FileNotFoundError(f"Universe file not found: {p}")
     return pd.read_csv(p)
@@ -307,7 +307,10 @@ def run_scanner(
         f.write(f"- **Benchmark:** `{bench_symbol}` (Close: {bench_c:,.2f}, 200d SMA: {bench_sma:,.2f}) -> Regime: **{'OK' if regime_ok else 'BLOCKED'}**\n")
         f.write(f"- **Ranked ETFs:** {len(ranked_df[ranked_df['rank'].notna()])} / {len(universe_df)}\n\n")
         f.write("## Rankings & Qualification\n\n")
-        f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
+        try:
+            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
+        except Exception:
+            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_string(index=False))
         f.write("\n\n## Action Sheet\n\n")
         f.write(f"- **BUY Candidates:** {', '.join(buying_tickers) if buying_tickers else 'None'}\n")
         f.write(f"- **SELL Orders:** {', '.join([s['ticker'] for s in sell_orders]) if sell_orders else 'None'}\n")

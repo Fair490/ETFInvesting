@@ -3,7 +3,7 @@ Integration tests for scanner.py
 """
 
 
-from src.scanner import run_scanner
+from backend.scanner import run_scanner
 
 
 def test_run_scanner(tmp_path):

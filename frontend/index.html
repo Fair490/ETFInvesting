@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ETF Momentum Scanner & Backtester (v1)</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📈</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            dark: {
+              950: '#070a10',
+              900: '#0b0f17',
+              800: '#111827',
+              700: '#1f2937',
+              600: '#374151',
+              500: '#4b5563',
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-dark-900 text-gray-100 min-h-screen flex flex-col font-sans antialiased selection:bg-emerald-500 selection:text-black">
+  <!-- Top Navigation -->
+  <header class="border-b border-gray-800 bg-dark-800/90 backdrop-blur sticky top-0 z-40 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="p-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400">
+          <i data-lucide="trending-up" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <div class="flex items-center space-x-2">
+            <h1 class="text-base font-bold text-white tracking-wide">ETF MOMENTUM SYSTEM</h1>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">v1.0</span>
+          </div>
+          <p class="text-xs text-gray-400">34 NSE ETFs • Nifty 500 Benchmark • Dual-Engine Architecture</p>
+        </div>
+      </div>
+
+      <div class="flex items-center space-x-4">
+        <!-- Live Backend Status Pill -->
+        <div id="backendStatusPill" class="flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-medium bg-gray-800 border border-gray-700 text-gray-300">
+          <span id="backendStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="backendStatusText">Connecting Backend...</span>
+        </div>
+
+        <!-- Scan Button -->
+        <button id="btnScan" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg flex items-center space-x-1.5 transition shadow-lg shadow-emerald-900/20 active:scale-95">
+          <i data-lucide="refresh-cw" class="w-4 h-4" id="iconScan"></i>
+          <span>Run Scan</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-6 flex-1 w-full">
+    <!-- Top Summary Banner -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 flex items-center space-x-3 shadow-md">
+        <div class="p-3 bg-blue-500/10 border border-blue-500/20 text-blue-400 rounded-xl">
+          <i data-lucide="shield-check" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold tracking-wider">Benchmark Regime</div>
+          <div class="text-sm font-bold mt-0.5" id="regimeBadge">
+            <span class="text-gray-400">Checking...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 flex items-center space-x-3 shadow-md">
+        <div class="p-3 bg-purple-500/10 border border-purple-500/20 text-purple-400 rounded-xl">
+          <i data-lucide="layers" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold tracking-wider">Total Universe</div>
+          <div class="text-lg font-bold text-white mt-0.5" id="statUniverse">34 ETFs</div>
+        </div>
+      </div>
+
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 flex items-center space-x-3 shadow-md">
+        <div class="p-3 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-xl">
+          <i data-lucide="award" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold tracking-wider">Ranked Eligible</div>
+          <div class="text-lg font-bold text-white mt-0.5" id="statRanked">—</div>
+        </div>
+      </div>
+
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 flex items-center space-x-3 shadow-md">
+        <div class="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl">
+          <i data-lucide="check-circle" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold tracking-wider">Qualified Leaders</div>
+          <div class="text-lg font-bold text-emerald-400 mt-0.5" id="statQualified">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Action Sheet Card -->
+    <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-gray-800/80 gap-2 mb-4">
+        <h2 class="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+          <i data-lucide="shopping-bag" class="w-4 h-4 text-emerald-400"></i>
+          <span>Execution Action Sheet (Next Open Fill)</span>
+        </h2>
+        <span class="text-xs text-gray-400">Max 6 Positions • Equal Weight (16.7%) • Theme Caps ≤ 2</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="actionCardsContainer">
+        <div class="text-xs text-gray-500 italic p-3">Run scan to compute action sheet triggers...</div>
+      </div>
+    </div>
+
+    <!-- View Navigation Tabs -->
+    <div class="flex border-b border-gray-800 space-x-2 sm:space-x-4 overflow-x-auto">
+      <button id="tabBtnScanner" class="pb-3 text-sm font-semibold border-b-2 border-emerald-500 text-white flex items-center space-x-2 px-1 whitespace-nowrap">
+        <i data-lucide="list" class="w-4 h-4"></i>
+        <span>Momentum Rankings</span>
+      </button>
+      <button id="tabBtnBacktest" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
+        <i data-lucide="line-chart" class="w-4 h-4"></i>
+        <span>Backtest Engine</span>
+      </button>
+      <button id="tabBtnWeightage" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
+        <i data-lucide="sliders-horizontal" class="w-4 h-4 text-emerald-400"></i>
+        <span>Custom Strategy Tester</span>
+      </button>
+      <button id="tabBtnCompareLogs" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
+        <i data-lucide="git-compare" class="w-4 h-4 text-cyan-400"></i>
+        <span>Compare Logs</span>
+      </button>
+      <button id="tabBtnSweeps" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
+        <i data-lucide="sliders" class="w-4 h-4"></i>
+        <span>Parameter Sweeps (E1–E15)</span>
+      </button>
+      <button id="tabBtnGuide" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
+        <i data-lucide="book-open" class="w-4 h-4"></i>
+        <span>Architecture & Guide</span>
+      </button>
+    </div>
+
+    <!-- VIEW 1: SCANNER TABLE -->
+    <section id="viewScanner" class="space-y-4">
+      <!-- Filter controls -->
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-dark-800 border border-gray-800 p-3 rounded-xl text-xs">
+        <div class="flex flex-wrap items-center gap-1.5" id="filterChips">
+          <button data-filter="all" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium filter-btn">All (34)</button>
+          <button data-filter="qualified" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Qualified Only</button>
+          <button data-filter="top6" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Top 6 (Execution)</button>
+          <button data-filter="equity" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Sectoral Equities</button>
+          <button data-filter="commodity" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Commodities (Gold/Silver)</button>
+          <button data-filter="debt" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Debt / Cash</button>
+        </div>
+        <div class="flex items-center space-x-2 w-full sm:w-auto">
+          <div class="relative w-full sm:w-64">
+            <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-2.5 text-gray-400"></i>
+            <input type="text" id="searchInput" placeholder="Search ticker, theme..." class="w-full bg-dark-900 border border-gray-700 pl-8 pr-3 py-1.5 rounded-lg text-gray-200 placeholder-gray-500 focus:outline-none focus:border-emerald-500 text-xs">
+          </div>
+        </div>
+      </div>
+
+      <!-- Rankings Table -->
+      <div class="bg-dark-800 border border-gray-800 rounded-xl overflow-x-auto shadow-xl">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-dark-700/50 text-gray-400 uppercase font-semibold border-b border-gray-800 tracking-wider">
+            <tr>
+              <th class="py-3 px-3 text-center">Rank</th>
+              <th class="py-3 px-4">Ticker & Theme</th>
+              <th class="py-3 px-3 text-right">1M</th>
+              <th class="py-3 px-3 text-right">3M</th>
+              <th class="py-3 px-3 text-right">6M</th>
+              <th class="py-3 px-3 text-right">12M</th>
+              <th class="py-3 px-3 text-right">Vol (6M)</th>
+              <th class="py-3 px-3 text-right">Score</th>
+              <th class="py-3 px-3 text-right">ADTV (Cr)</th>
+              <th class="py-3 px-3 text-center" title="150d SMA / Rising 150d / 200d SMA / 52w High (≤15%) / 6M Return (>0)">Filters (150/Rise/200/52w/6m)</th>
+              <th class="py-3 px-3 text-center">Qualified</th>
+            </tr>
+          </thead>
+          <tbody id="rankingsTableBody" class="divide-y divide-gray-800 font-mono">
+            <tr>
+              <td colspan="11" class="text-center py-12 text-gray-500">
+                <div class="flex flex-col items-center justify-center space-y-2">
+                  <div class="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+                  <span>Fetching live ETF scan...</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="text-[11px] text-gray-500 italic">💡 Click on any ETF row to inspect interactive historical chart & indicators (SMA150, SMA200, 52W High).</p>
+    </section>
+
+    <!-- VIEW 2: BACKTEST -->
+    <section id="viewBacktest" class="space-y-6 hidden">
+      <div class="flex items-center justify-between bg-dark-800 border border-gray-800 p-4 rounded-xl">
+        <div>
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Backtest Simulation Engine</h3>
+          <p class="text-xs text-gray-400">Strict no-lookahead event loop: Signal at Close (t) → Fill at Open (t+1)</p>
+        </div>
+        <button id="btnRunBacktest" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg flex items-center space-x-1.5 transition shadow">
+          <i data-lucide="play" class="w-4 h-4" id="iconBacktest"></i>
+          <span>Run Simulation</span>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4" id="btMetricCards">
+        <!-- Rendered via JS -->
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Strategy CAGR</div>
+          <div class="text-xl font-bold text-gray-500 mt-0.5">—</div>
+        </div>
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Max Drawdown</div>
+          <div class="text-xl font-bold text-gray-500 mt-0.5">—</div>
+        </div>
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Sharpe Ratio</div>
+          <div class="text-xl font-bold text-gray-500 mt-0.5">—</div>
+        </div>
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4">
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate</div>
+          <div class="text-xl font-bold text-gray-500 mt-0.5">—</div>
+        </div>
+      </div>
+
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Equity Curve vs Benchmark (^CRSLDX)</h3>
+          <div class="flex items-center space-x-4 text-xs">
+            <span class="flex items-center space-x-1.5 text-emerald-400"><span class="w-3 h-0.5 bg-emerald-500 inline-block"></span><span>Strategy</span></span>
+            <span class="flex items-center space-x-1.5 text-gray-400"><span class="w-3 h-0.5 bg-gray-500 border-dashed inline-block"></span><span>Benchmark</span></span>
+          </div>
+        </div>
+        <div class="h-80 relative">
+          <canvas id="equityChart"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 overflow-x-auto shadow-lg">
+        <h3 class="text-sm font-bold text-white uppercase tracking-wider mb-4">Closed Trades Log</h3>
+        <table class="w-full text-xs text-left">
+          <thead class="bg-dark-700/50 text-gray-400 uppercase font-semibold border-b border-gray-800">
+            <tr>
+              <th class="py-2.5 px-3">Ticker</th>
+              <th class="py-2.5 px-3">Entry</th>
+              <th class="py-2.5 px-3">Exit</th>
+              <th class="py-2.5 px-3 text-right">Holding Days</th>
+              <th class="py-2.5 px-3 text-right">Net Return</th>
+              <th class="py-2.5 px-3">Exit Reason</th>
+            </tr>
+          </thead>
+          <tbody id="tradesTableBody" class="divide-y divide-gray-800 font-mono">
+            <tr><td colspan="6" class="text-center py-6 text-gray-500">Run backtest simulation to view closed trades log.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VIEW 3: CUSTOM STRATEGY TESTER / WEIGHTAGE PLAYGROUND -->
+    <section id="viewWeightage" class="space-y-6 hidden">
+      <!-- Header banner -->
+      <div class="bg-dark-800 border border-gray-800 p-5 rounded-xl shadow-lg">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center space-x-2">
+              <span class="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+              </span>
+              <h3 class="text-sm font-bold text-white uppercase tracking-wider">Custom Strategy Tester & Weightage Playground</h3>
+            </div>
+            <p class="text-xs text-gray-400 mt-1">Interactively customize momentum weights (1M, 3M, 6M, 12M) and risk stops. Runs a full backtest simulation and logs it for comparison.</p>
+          </div>
+          <div class="flex items-center space-x-2">
+            <button id="btnAutoNormalize" class="px-3 py-1.5 bg-dark-700 hover:bg-dark-600 text-gray-200 text-xs rounded-lg font-medium border border-gray-700 transition">
+              Auto-Normalize to 100%
+            </button>
+            <button id="btnRunCustomBacktest" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg flex items-center space-x-1.5 transition shadow-lg shadow-emerald-900/30">
+              <i data-lucide="play" class="w-4 h-4" id="iconCustomBt"></i>
+              <span id="btnRunCustomBtText">Run Custom Simulation</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Controls Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Column 1: Presets & Strategy Name -->
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 space-y-4 shadow-lg">
+          <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center space-x-1.5 border-b border-gray-800 pb-2">
+            <i data-lucide="settings" class="w-3.5 h-3.5 text-emerald-400"></i>
+            <span>Strategy Identity & Presets</span>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-400 mb-1">Strategy Name</label>
+            <input type="text" id="customName" class="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-medium" value="Aggressive 3M/6M Run" placeholder="Enter run title...">
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-400 mb-1">Load Preset Combination</label>
+            <select id="presetWeightsSelect" class="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500">
+              <option value="custom">-- Custom Combination --</option>
+              <option value="default" selected>Build Spec Default (10% 1M, 40% 3M, 30% 6M, 20% 12M)</option>
+              <option value="equal">Equal Weight (25% 1M, 25% 3M, 25% 6M, 25% 12M)</option>
+              <option value="intermediate">Intermediate Focus (0% 1M, 40% 3M, 40% 6M, 20% 12M)</option>
+              <option value="short">Short-Term Momentum (30% 1M, 40% 3M, 20% 6M, 10% 12M)</option>
+              <option value="long">Long-Term Trend (0% 1M, 20% 3M, 40% 6M, 40% 12M)</option>
+            </select>
+          </div>
+
+          <!-- Total weight badge -->
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg flex items-center justify-between">
+            <span class="text-xs text-gray-400">Total Momentum Weight:</span>
+            <span id="weightSumBadge" class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">100% (Balanced)</span>
+          </div>
+        </div>
+
+        <!-- Column 2: Lookback Weight Sliders -->
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 space-y-4 shadow-lg lg:col-span-2">
+          <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center justify-between border-b border-gray-800 pb-2">
+            <div class="flex items-center space-x-1.5">
+              <i data-lucide="percent" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span>Lookback Momentum Weights (Total must sum to 100%)</span>
+            </div>
+            <span class="text-[11px] text-gray-400 font-mono">Score = ∑ w_i × (R_i / vol_6m)</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- 1M Weight -->
+            <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-gray-300">1-Month Return (w_1m)</span>
+                <span id="labelW1" class="font-bold text-emerald-400 font-mono">10%</span>
+              </div>
+              <input type="range" id="sliderW1" min="0" max="100" step="5" value="10" class="w-full accent-emerald-500 cursor-pointer">
+              <div class="flex justify-between text-[10px] text-gray-500">
+                <span>0%</span>
+                <span>21-day skip filter</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <!-- 3M Weight -->
+            <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-gray-300">3-Month Return (w_3m)</span>
+                <span id="labelW3" class="font-bold text-emerald-400 font-mono">40%</span>
+              </div>
+              <input type="range" id="sliderW3" min="0" max="100" step="5" value="40" class="w-full accent-emerald-500 cursor-pointer">
+              <div class="flex justify-between text-[10px] text-gray-500">
+                <span>0%</span>
+                <span>Quarterly persistence</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <!-- 6M Weight -->
+            <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-gray-300">6-Month Return (w_6m)</span>
+                <span id="labelW6" class="font-bold text-emerald-400 font-mono">30%</span>
+              </div>
+              <input type="range" id="sliderW6" min="0" max="100" step="5" value="30" class="w-full accent-emerald-500 cursor-pointer">
+              <div class="flex justify-between text-[10px] text-gray-500">
+                <span>0%</span>
+                <span>Medium trend</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <!-- 12M Weight -->
+            <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-gray-300">12-Month Return (w_12m)</span>
+                <span id="labelW12" class="font-bold text-emerald-400 font-mono">20%</span>
+              </div>
+              <input type="range" id="sliderW12" min="0" max="100" step="5" value="20" class="w-full accent-emerald-500 cursor-pointer">
+              <div class="flex justify-between text-[10px] text-gray-500">
+                <span>0%</span>
+                <span>Annual structural trend</span>
+                <span>100%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Advanced Exit Parameters Row -->
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 space-y-4 shadow-lg">
+        <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center space-x-1.5 border-b border-gray-800 pb-2">
+          <i data-lucide="shield-alert" class="w-3.5 h-3.5 text-amber-400"></i>
+          <span>Exit & Risk Parameters</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <span class="text-gray-400 font-medium">Exit 2: Hard Stop</span>
+              <span id="labelHardStop" class="font-bold text-rose-400 font-mono">15%</span>
+            </div>
+            <input type="range" id="sliderHardStop" min="5" max="30" step="1" value="15" class="w-full accent-rose-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">From fill price</span>
+          </div>
+
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <span class="text-gray-400 font-medium">Exit 3: Trailing Stop</span>
+              <span id="labelTrailStop" class="font-bold text-amber-400 font-mono">20%</span>
+            </div>
+            <input type="range" id="sliderTrailStop" min="5" max="35" step="1" value="20" class="w-full accent-amber-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">From highest close</span>
+          </div>
+
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <span class="text-gray-400 font-medium">Exit 1: Monthly Exit Rank</span>
+              <span id="labelExitRank" class="font-bold text-purple-400 font-mono">Top 6</span>
+            </div>
+            <input type="range" id="sliderExitRank" min="3" max="15" step="1" value="6" class="w-full accent-purple-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">Liquidated if falls past rank</span>
+          </div>
+
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <span class="text-xs text-gray-400 font-medium block">Volatility Adjustment</span>
+            <div class="flex items-center space-x-2 pt-1">
+              <input type="checkbox" id="checkVolAdj" checked class="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-400 accent-emerald-500">
+              <label for="checkVolAdj" class="text-xs text-gray-300">Divide raw return by vol_6m</label>
+            </div>
+            <span class="text-[10px] text-gray-500 block">Downweights volatile spikes</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Results Section for Custom Backtest -->
+      <div id="customResultsSection" class="space-y-6 hidden">
+        <div class="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-between">
+          <div class="flex items-center space-x-2 text-xs text-emerald-300">
+            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+            <span>Custom simulation complete! Run saved to logs as: <strong id="customSavedName" class="text-white">...</strong></span>
+          </div>
+          <button id="btnGoToCompare" class="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3 py-1 rounded transition">
+            View in Compare Logs →
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4" id="customMetricCards">
+          <!-- Rendered via JS -->
+        </div>
+
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider" id="customChartTitle">Custom Strategy vs Benchmark Equity Curve</h3>
+            <div class="flex items-center space-x-4 text-xs">
+              <span class="flex items-center space-x-1.5 text-cyan-400"><span class="w-3 h-0.5 bg-cyan-500 inline-block"></span><span>Custom Strategy</span></span>
+              <span class="flex items-center space-x-1.5 text-gray-400"><span class="w-3 h-0.5 bg-gray-500 border-dashed inline-block"></span><span>Benchmark</span></span>
+            </div>
+          </div>
+          <div class="h-80 relative">
+            <canvas id="customEquityChart"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 overflow-x-auto shadow-lg">
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider mb-4">Custom Run Closed Trades Log</h3>
+          <table class="w-full text-xs text-left">
+            <thead class="bg-dark-700/50 text-gray-400 uppercase font-semibold border-b border-gray-800">
+              <tr>
+                <th class="py-2.5 px-3">Ticker</th>
+                <th class="py-2.5 px-3">Entry</th>
+                <th class="py-2.5 px-3">Exit</th>
+                <th class="py-2.5 px-3 text-right">Holding Days</th>
+                <th class="py-2.5 px-3 text-right">Net Return</th>
+                <th class="py-2.5 px-3">Exit Reason</th>
+              </tr>
+            </thead>
+            <tbody id="customTradesTableBody" class="divide-y divide-gray-800 font-mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: COMPARE LOGS -->
+    <section id="viewCompareLogs" class="space-y-6 hidden">
+      <!-- Header banner -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between bg-dark-800 border border-gray-800 p-4 rounded-xl gap-3 shadow-lg">
+        <div>
+          <div class="flex items-center space-x-2">
+            <span class="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+              <i data-lucide="git-compare" class="w-4 h-4"></i>
+            </span>
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider">Backtest Run Logs & Performance Comparison</h3>
+          </div>
+          <p class="text-xs text-gray-400 mt-1">Select runs to overlay their equity curves and compare risk/return metrics side by side.</p>
+        </div>
+        <div class="flex items-center space-x-2">
+          <button id="btnSelectAllLogs" class="px-2.5 py-1.5 bg-dark-700 hover:bg-dark-600 text-gray-300 text-xs rounded-lg font-medium border border-gray-700 transition">
+            Select All
+          </button>
+          <button id="btnDeselectAllLogs" class="px-2.5 py-1.5 bg-dark-700 hover:bg-dark-600 text-gray-300 text-xs rounded-lg font-medium border border-gray-700 transition">
+            Deselect All
+          </button>
+          <button id="btnRefreshLogs" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs rounded-lg font-medium flex items-center space-x-1 transition shadow">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5" id="iconRefreshLogs"></i>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Comparison Graphs Section -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Multi-Run Equity Comparison Chart -->
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg lg:col-span-2">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="line-chart" class="w-4 h-4 text-cyan-400"></i>
+              <span>Multi-Run Equity Overlay</span>
+            </h3>
+            <span class="text-xs text-gray-400" id="compareCurvesCount">0 runs selected</span>
+          </div>
+          <div class="h-80 relative">
+            <canvas id="compareEquityChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Comparative Metrics Bar Chart -->
+        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="bar-chart-2" class="w-4 h-4 text-emerald-400"></i>
+              <span>CAGR & Drawdown Comparison</span>
+            </h3>
+          </div>
+          <div class="h-80 relative">
+            <canvas id="compareBarChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Runs Table -->
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 overflow-x-auto shadow-lg space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+            <i data-lucide="file-text" class="w-4 h-4 text-amber-400"></i>
+            <span>Saved Backtest Run Artifacts (output/backtests/)</span>
+          </h3>
+          <button id="btnClearAllLogs" class="text-xs text-rose-400 hover:text-rose-300 font-medium flex items-center space-x-1 hover:underline">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Clear All Saved Logs</span>
+          </button>
+        </div>
+        <table class="w-full text-xs text-left" id="compareLogsTable">
+          <thead class="bg-dark-700/50 text-gray-400 uppercase font-semibold border-b border-gray-800">
+            <tr>
+              <th class="py-2.5 px-3 w-10 text-center">Plot</th>
+              <th class="py-2.5 px-3">Run Name</th>
+              <th class="py-2.5 px-3">Weights (1M / 3M / 6M / 12M)</th>
+              <th class="py-2.5 px-3">Risk Stops</th>
+              <th class="py-2.5 px-3 text-right">CAGR</th>
+              <th class="py-2.5 px-3 text-right">Max DD</th>
+              <th class="py-2.5 px-3 text-right">Sharpe</th>
+              <th class="py-2.5 px-3 text-right">Calmar</th>
+              <th class="py-2.5 px-3 text-right">Win Rate</th>
+              <th class="py-2.5 px-3 text-right">Trades</th>
+              <th class="py-2.5 px-3 text-center">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="compareLogsTableBody" class="divide-y divide-gray-800 font-mono">
+            <tr><td colspan="11" class="text-center py-6 text-gray-500">No backtest logs found. Run a simulation to populate logs.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VIEW 5: PARAMETER SWEEPS -->
+    <section id="viewSweeps" class="space-y-4 hidden">
+      <div class="flex items-center justify-between bg-dark-800 border border-gray-800 p-4 rounded-xl">
+        <div>
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Parameter Experiments & Robustness Sweeps (E1–E15)</h3>
+          <p class="text-xs text-gray-400">Verifies sensitivity across weights, skip windows, vol-adjust, ATR stops, and concentration caps.</p>
+        </div>
+        <button id="btnRunSweeps" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg flex items-center space-x-1.5 transition shadow">
+          <i data-lucide="play" class="w-4 h-4" id="iconSweeps"></i>
+          <span>Run All Sweeps</span>
+        </button>
+      </div>
+
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 overflow-x-auto shadow-xl">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-dark-700/50 text-gray-400 uppercase font-semibold border-b border-gray-800">
+            <tr>
+              <th class="py-3 px-3">Experiment ID</th>
+              <th class="py-3 px-3 text-right">CAGR</th>
+              <th class="py-3 px-3 text-right">Max DD</th>
+              <th class="py-3 px-3 text-right">Sharpe</th>
+              <th class="py-3 px-3 text-right">Calmar</th>
+              <th class="py-3 px-3 text-right">Trades</th>
+              <th class="py-3 px-3 text-right">Win Rate</th>
+            </tr>
+          </thead>
+          <tbody id="sweepsTableBody" class="divide-y divide-gray-800 font-mono">
+            <tr><td colspan="7" class="text-center py-8 text-gray-500">Click 'Run All Sweeps' to evaluate parameter sensitivities.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VIEW 4: ARCHITECTURE & GUIDE -->
+    <section id="viewGuide" class="space-y-6 hidden">
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-6 shadow-xl space-y-6">
+        <div>
+          <h3 class="text-lg font-bold text-white flex items-center space-x-2">
+            <i data-lucide="terminal" class="w-5 h-5 text-emerald-400"></i>
+            <span>Architecture & Execution Guide</span>
+          </h3>
+          <p class="text-xs text-gray-400 mt-1">Clean separation of concerns: Python Backend (FastAPI + Strategy Core) and Modern Frontend (Vite).</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="p-4 bg-dark-900 border border-gray-800 rounded-xl space-y-3">
+            <div class="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="server" class="w-4 h-4"></i>
+              <span>1. Backend Server Activation</span>
+            </div>
+            <p class="text-xs text-gray-300">Run the uvicorn development server from the repository root:</p>
+            <div class="p-3 bg-dark-950 border border-gray-800 rounded font-mono text-xs text-emerald-300 select-all overflow-x-auto">
+              # Windows (PowerShell / CMD):<br>
+              .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend<br><br>
+              # Linux / macOS:<br>
+              ./.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
+            </div>
+            <ul class="text-[11px] text-gray-400 space-y-1 list-disc list-inside">
+              <li>Hosts REST endpoints at <code class="text-gray-300">http://127.0.0.1:8000</code></li>
+              <li>Auto-reloads on file changes in <code class="text-gray-300">backend/</code></li>
+              <li>Interactive Swagger UI at <code class="text-gray-300">http://127.0.0.1:8000/docs</code></li>
+            </ul>
+          </div>
+
+          <div class="p-4 bg-dark-900 border border-gray-800 rounded-xl space-y-3">
+            <div class="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center space-x-2">
+              <i data-lucide="layout" class="w-4 h-4"></i>
+              <span>2. Frontend UI Activation</span>
+            </div>
+            <p class="text-xs text-gray-300">Start the Vite frontend development server:</p>
+            <div class="p-3 bg-dark-950 border border-gray-800 rounded font-mono text-xs text-cyan-300 select-all overflow-x-auto">
+              # Navigate to frontend folder:<br>
+              cd frontend<br>
+              npm run dev<br><br>
+              # Or directly from root:<br>
+              npm run dev
+            </div>
+            <ul class="text-[11px] text-gray-400 space-y-1 list-disc list-inside">
+              <li>Opens interactive web dashboard at <code class="text-gray-300">http://localhost:5173</code></li>
+              <li>Vite dev server automatically proxies all <code class="text-gray-300">/api/*</code> requests to port 8000</li>
+              <li>Hot module replacement (HMR) enabled</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="p-4 bg-dark-900 border border-gray-800 rounded-xl space-y-3">
+          <div class="text-xs font-bold text-purple-400 uppercase tracking-wider flex items-center space-x-2">
+            <i data-lucide="cpu" class="w-4 h-4"></i>
+            <span>3. Direct Command-Line Tools & Test Suite</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
+            <div class="p-3 bg-dark-950 border border-gray-800 rounded text-gray-300">
+              <div class="text-emerald-400 font-bold mb-1">Scanner CLI</div>
+              python -m backend.scanner --config config/strategy_v1.yaml
+            </div>
+            <div class="p-3 bg-dark-950 border border-gray-800 rounded text-gray-300">
+              <div class="text-cyan-400 font-bold mb-1">Backtester CLI</div>
+              python -m backend.backtest --config config/strategy_v1.yaml --start 2023-01-01
+            </div>
+            <div class="p-3 bg-dark-950 border border-gray-800 rounded text-gray-300">
+              <div class="text-amber-400 font-bold mb-1">Pytest (24 Tests)</div>
+              pytest tests/ -v
+            </div>
+          </div>
+        </div>
+
+        <div class="p-4 bg-dark-900 border border-gray-800 rounded-xl space-y-2">
+          <div class="text-xs font-bold text-gray-200 uppercase tracking-wider">Shared Core Philosophy</div>
+          <p class="text-xs text-gray-400 leading-relaxed">
+            Both Scanner and Backtester call the exact same functions in <code class="text-emerald-400">backend/portfolio.py</code>, <code class="text-emerald-400">backend/ranking.py</code>, and <code class="text-emerald-400">backend/filters.py</code>. There is zero duplicate logic between live execution analysis and historical replay.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ETF Interactive Chart Modal -->
+  <div id="chartModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+    <div class="bg-dark-800 border border-gray-700 rounded-2xl w-full max-w-4xl p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-700">
+        <div>
+          <div class="flex items-center space-x-2">
+            <h3 class="text-lg font-bold text-white" id="modalTicker">Ticker</h3>
+            <span id="modalThemeBadge" class="text-xs px-2 py-0.5 rounded bg-gray-700 text-gray-300 font-medium">Theme</span>
+          </div>
+          <p class="text-xs text-gray-400 mt-0.5" id="modalSubtitle">Daily Close, SMA 150, SMA 200 & 52-Week High (252 Days)</p>
+        </div>
+        <button id="modalCloseBtn" class="p-2 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1 pb-1">
+        <div class="text-xs text-gray-400 flex items-center space-x-1.5">
+          <i data-lucide="clock" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Timeframe:</span>
+        </div>
+        <div class="inline-flex rounded-lg bg-dark-900 p-1 border border-gray-800 text-xs" id="modalTimeframeSelector">
+          <button data-tf="daily" class="tf-btn px-3 py-1 rounded font-medium bg-emerald-600 text-white transition">1D Daily</button>
+          <button data-tf="weekly" class="tf-btn px-3 py-1 rounded font-medium text-gray-400 hover:text-white transition">1W Weekly</button>
+          <button data-tf="monthly" class="tf-btn px-3 py-1 rounded font-medium text-gray-400 hover:text-white transition">1M Monthly</button>
+          <button data-tf="yearly" class="tf-btn px-3 py-1 rounded font-medium text-gray-400 hover:text-white transition">1Y Yearly</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs" id="modalStatCards">
+        <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
+          <div class="text-[10px] text-gray-400 uppercase">Latest Close</div>
+          <div class="font-bold text-white text-sm mt-0.5" id="modalCloseVal">—</div>
+        </div>
+        <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
+          <div class="text-[10px] text-gray-400 uppercase">SMA 150</div>
+          <div class="font-bold text-emerald-400 text-sm mt-0.5" id="modalSma150Val">—</div>
+        </div>
+        <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
+          <div class="text-[10px] text-gray-400 uppercase">SMA 200</div>
+          <div class="font-bold text-amber-400 text-sm mt-0.5" id="modalSma200Val">—</div>
+        </div>
+        <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
+          <div class="text-[10px] text-gray-400 uppercase">52w High</div>
+          <div class="font-bold text-rose-400 text-sm mt-0.5" id="modalHigh52Val">—</div>
+        </div>
+      </div>
+
+      <div class="h-80 w-full relative">
+        <canvas id="etfModalChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <footer class="border-t border-gray-800 bg-dark-950 py-4 text-center text-xs text-gray-500">
+    ETF Momentum Trading System (v1) • Separated Frontend & Backend Architecture
+  </footer>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

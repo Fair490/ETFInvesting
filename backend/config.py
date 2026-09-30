@@ -9,6 +9,18 @@ import yaml
 from pydantic import BaseModel, Field
 
 
+def resolve_path(path: Union[str, Path]) -> Path:
+    """Resolves relative paths against cwd first, then against project root."""
+    p = Path(path)
+    if p.exists():
+        return p
+    # Try relative to repo root (one level up from backend directory)
+    candidate = Path(__file__).resolve().parent.parent / path
+    if candidate.exists():
+        return candidate
+    return p
+
+
 class StrategyMeta(BaseModel):
     name: str = "etf_momentum_v1"
 
@@ -132,9 +144,11 @@ class StrategyConfig(BaseModel):
 
 
 def load_config(path: Union[str, Path] = "config/strategy_v1.yaml") -> StrategyConfig:
-    p = Path(path)
+    p = resolve_path(path)
     if not p.exists():
         return StrategyConfig()
     with open(p, "r", encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
-    return StrategyConfig.model_validate(raw)
+    cfg = StrategyConfig.model_validate(raw)
+    cfg.universe.file = str(resolve_path(cfg.universe.file))
+    return cfg
