@@ -1,0 +1,13 @@
+category,etf_note,symbol_as_seen,status
+Healthcare,ICICI Pru Nifty Healthcare ETF,HEALTHIETF,Listed; most-liquid pick not verified
+Financial Services,ICICI Pru Nifty Financial Services ETF (name inferred from ticker pattern),FINIETF,Not verified
+Commodities (index),ICICI Pru Nifty Commodities ETF,COMMOIETF,Not verified
+Nifty 100,Nifty 100 ETF,NIF100BEES,Not verified
+Sensex,SBI Sensex ETF,SBISENSEX,Not verified
+BSE 500,ICICI Pru BSE 500 ETF,BSE500IETF,Not verified
+ESG,Mirae Asset Nifty 100 ESG Sector Leaders ETF,ESG,Low volume seen
+US Nasdaq Quality,Motilal Oswal Nasdaq Q50 ETF,MONQ50,Not verified
+Chemicals,Groww Nifty Chemicals ETF,(symbol not confirmed),Listed; symbol needed
+Hospitals,Groww BSE Hospitals ETF,(symbol not confirmed),Listed; symbol needed
+"Quality / Value / Alpha 50","Nifty Quality, BSE Enhanced Value, Kotak Nifty Alpha 50",(not confirmed),Not verified
+Debt,Bharat Bond / SDL ETFs,(not confirmed),Not verified

@@ -1,0 +1,62 @@
+// Raw composite only — the 1–99 percentile needs the full universe and is produced by the Python/DuckDB engine.
+//@version=5
+indicator("RS ETF Composite & Mansfield RS", overlay=false, precision=2)
+
+// Inputs
+benchmark_sym = input.symbol("NSE:CNX500", "Benchmark Symbol")
+use_ibd_preset = input.bool(false, "Use IBD Classic Preset (40/20/20/20)")
+w_1m_custom = input.float(0.40, "Weight 1M (21 bars)", minval=0.0, maxval=1.0, step=0.05)
+w_3m_custom = input.float(0.30, "Weight 3M (63 bars)", minval=0.0, maxval=1.0, step=0.05)
+w_6m_custom = input.float(0.15, "Weight 6M (126 bars)", minval=0.0, maxval=1.0, step=0.05)
+w_1y_custom = input.float(0.15, "Weight 1Y (252 bars)", minval=0.0, maxval=1.0, step=0.05)
+
+mansfield_sma_len = input.int(52, "Mansfield SMA Weeks", minval=1)
+
+// Determine effective weights
+w_1m = use_ibd_preset ? 0.40 : w_1m_custom
+w_3m = use_ibd_preset ? 0.20 : w_3m_custom
+w_6m = use_ibd_preset ? 0.20 : w_6m_custom
+w_1y = use_ibd_preset ? 0.20 : w_1y_custom
+
+// Fetch daily benchmark close
+bench_close = request.security(benchmark_sym, "D", close)
+
+// ETF and Benchmark returns over offsets (21, 63, 126, 252 bars)
+etf_r1m = (close - close[21]) / close[21]
+bn_r1m  = (bench_close - bench_close[21]) / bench_close[21]
+rp_1m   = (etf_r1m - bn_r1m) * 100.0
+
+etf_r3m = (close - close[63]) / close[63]
+bn_r3m  = (bench_close - bench_close[63]) / bench_close[63]
+rp_3m   = (etf_r3m - bn_r3m) * 100.0
+
+etf_r6m = (close - close[126]) / close[126]
+bn_r6m  = (bench_close - bench_close[126]) / bench_close[126]
+rp_6m   = (etf_r6m - bn_r6m) * 100.0
+
+etf_r1y = (close - close[252]) / close[252]
+bn_r1y  = (bench_close - bench_close[252]) / bench_close[252]
+rp_1y   = (etf_r1y - bn_r1y) * 100.0
+
+// Recency-weighted Composite Score (%)
+composite_score = (w_1m * rp_1m) + (w_3m * rp_3m) + (w_6m * rp_6m) + (w_1y * rp_1y)
+
+// Mansfield Relative Strength (Weekly)
+weekly_etf_close   = request.security(syminfo.tickerid, "W", close)
+weekly_bench_close = request.security(benchmark_sym, "W", close)
+weekly_rs_line     = weekly_etf_close / weekly_bench_close
+weekly_rs_sma      = ta.sma(weekly_rs_line, mansfield_sma_len)
+mansfield_rs       = ((weekly_rs_line / weekly_rs_sma) - 1.0) * 100.0
+
+// Zero baseline
+hline(0.0, "Zero Line", color=color.gray, linestyle=hline.style_dashed)
+
+// Plots
+plot(composite_score, title="Composite Score (%)", color=color.yellow, linewidth=2)
+plot(mansfield_rs, title="Mansfield RS", color=color.aqua, linewidth=2)
+
+// Optional individual RP plots
+plot(rp_1m, title="RP 1M", color=color.new(color.green, 60), display=display.none)
+plot(rp_3m, title="RP 3M", color=color.new(color.blue, 60), display=display.none)
+plot(rp_6m, title="RP 6M", color=color.new(color.orange, 60), display=display.none)
+plot(rp_1y, title="RP 1Y", color=color.new(color.purple, 60), display=display.none)

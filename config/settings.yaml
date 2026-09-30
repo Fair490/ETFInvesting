@@ -1,0 +1,53 @@
+benchmark:
+  name: "Nifty 500"
+  yahoo_symbol: "^CRSLDX"
+  fallback_csv: null            # path to date,close CSV if Yahoo fails
+
+data:
+  source: yfinance
+  history_years: 3
+  max_ffill_days: 5
+  db_path: data/rsscan.duckdb
+
+universe:
+  file: config/universe.csv
+  include_unverified: false
+  exclude_asset_classes: []     # e.g. ["debt_cash"] to drop LIQUIDBEES / LTGILTBEES from ranking
+
+windows:                        # trading-day offsets
+  m1: 21
+  m3: 63
+  m6: 126
+  y1: 252
+
+schemes:
+  primary: recent_tilt
+  comparison: [ibd_classic]
+  presets:
+    recent_tilt: {m1: 0.40, m3: 0.30, m6: 0.15, y1: 0.15}
+    ibd_classic: {m1: 0.40, m3: 0.20, m6: 0.20, y1: 0.20}
+    tamer_a:     {m1: 0.30, m3: 0.25, m6: 0.25, y1: 0.20}
+    tamer_b:     {m1: 0.35, m3: 0.25, m6: 0.20, y1: 0.20}
+
+rating:
+  rp_method: subtract
+  min_universe_size: 10
+  allow_partial_windows: false
+
+filters:
+  rs_min: 70
+  rs_elite: 90
+  require_mansfield_positive: true
+  divergence_threshold: 30
+
+mansfield:
+  sma_weeks: 52
+  slope_weeks: 4
+
+backtest:
+  start_date: null              # default: earliest date with a full 1Y window
+  forward_horizons: [21, 63]    # 1M and 3M forward, in trading days
+  top_fraction: 0.10            # top decile of N (ceil → 4 ETFs at N=34)
+  rebalance_every: 21           # trading days
+  fees_pct: 0.10                # per-side, % (assumption; user-tunable)
+  top_n_portfolio: 5

@@ -1,0 +1,35 @@
+ticker,name,asset_class,theme,enabled
+GOLDBEES.NS,Nippon Gold ETF,commodity,gold,1
+SILVERBEES.NS,Nippon Silver ETF,commodity,silver,1
+BANKBEES.NS,Nippon Nifty Bank ETF,equity_sectoral,banking,1
+PSUBNKBEES.NS,Nippon PSU Bank ETF,equity_sectoral,banking,1
+PVTBANIETF.NS,ICICI Pru Private Bank ETF,equity_sectoral,banking,1
+ITBEES.NS,Nippon Nifty IT ETF,equity_sectoral,it,1
+PHARMABEES.NS,Nippon Pharma ETF,equity_sectoral,pharma,1
+AUTOBEES.NS,Nippon Auto ETF,equity_sectoral,auto,1
+FMCGIETF.NS,ICICI Pru FMCG ETF,equity_sectoral,fmcg,1
+METALIETF.NS,ICICI Pru Metal ETF,equity_sectoral,metals,1
+OILIETF.NS,ICICI Pru Oil & Gas ETF,equity_sectoral,oil_gas,1
+GROWWPOWER.NS,Groww Power ETF,equity_sectoral,power,1
+INFRABEES.NS,Nippon Infra ETF,equity_sectoral,infra,1
+MOREALTY.NS,Motilal Oswal Realty ETF,equity_sectoral,realty,1
+CONSUMBEES.NS,Nippon Consumption ETF,equity_sectoral,consumption,1
+MAKEINDIA.NS,Mirae Asset Manufacturing ETF,equity_sectoral,manufacturing,1
+MODEFENCE.NS,Motilal Oswal Defence ETF,equity_sectoral,defence,1
+GROWWEV.NS,Groww EV ETF,equity_sectoral,ev,1
+TNIDETF.NS,Tata Digital ETF,equity_sectoral,digital,1
+MNC.NS,Kotak MNC ETF,equity_sectoral,mnc,1
+CPSEETF.NS,CPSE ETF,equity_sectoral,psu,1
+ICICIB22.NS,ICICI Bharat 22 ETF,equity_sectoral,psu_multi,1
+NIFTYBEES.NS,Nippon Nifty 50 ETF,equity_sectoral,largecap,1
+JUNIORBEES.NS,Nippon Nifty Next 50 ETF,equity_sectoral,next50,1
+MIDCAPETF.NS,Mirae Asset Midcap 150 ETF,equity_sectoral,midcap,1
+HDFCSML250.NS,HDFC Smallcap 250 ETF,equity_sectoral,smallcap,1
+HDFCMOMENT.NS,HDFC Nifty200 Momentum 30 ETF,equity_sectoral,momentum,1
+LOWVOLIETF.NS,ICICI Pru Low Vol 30 ETF,equity_sectoral,lowvol,1
+ALPL30IETF.NS,ICICI Pru Alpha Low Vol 30 ETF,equity_sectoral,alphalowvol,1
+MOMMIDCAP.NS,Mirae Asset Midcap Momentum ETF,equity_sectoral,midcap_momentum,1
+MON100.NS,Motilal Nasdaq 100 ETF,us_equity,nasdaq,1
+HNGSNGBEES.NS,Nippon Hang Seng ETF,intl_equity,hang_seng,1
+LIQUIDBEES.NS,Nippon Liquid BeES,debt_cash,cash,1
+LTGILTBEES.NS,Nippon Long Term Gilt ETF,debt_cash,gilt,1
