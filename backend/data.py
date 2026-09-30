@@ -13,6 +13,8 @@ import duckdb
 import pandas as pd
 import yfinance as yf
 
+from .config import resolve_path
+
 logger = logging.getLogger("etf_momentum.data")
 
 _YFINANCE_AVAILABLE: Optional[bool] = None
@@ -24,7 +26,7 @@ class CacheManager:
     """Manages local caching in DuckDB with in-memory caching and thread locking."""
 
     def __init__(self, db_path: str = "data/cache.duckdb"):
-        self.db_path = Path(db_path)
+        self.db_path = resolve_path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
@@ -143,8 +145,8 @@ class CacheManager:
 
 def _load_fallback(ticker: str) -> pd.DataFrame:
     """Loads fallback data from data/fallback if yfinance network call fails."""
-    fb_bench = Path("data/fallback/nifty500.csv")
-    fb_etf = Path("data/fallback/etf_prices.csv")
+    fb_bench = resolve_path("data/fallback/nifty500.csv")
+    fb_etf = resolve_path("data/fallback/etf_prices.csv")
 
     clean_symbol = ticker.replace(".NS", "")
 

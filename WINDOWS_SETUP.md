@@ -1,45 +1,46 @@
-# Windows 11 Step-by-Step Setup Guide: RS-ETF-SCANNER
+# Windows 11 Step-by-Step Setup Guide: ETF Momentum System
 
-This guide walks you through setting up and running **RS-ETF-SCANNER** (CLI, REST API, and interactive Web Dashboard) from scratch on a Windows 11 machine.
+This guide walks you through setting up and running the **ETF Momentum Scanner + Backtester** with separated **Backend** (Python / FastAPI) and **Frontend** (Vite / Modern Web Dashboard) on a Windows 11 machine.
 
 ---
 
 ## 1. Prerequisites Checklist
 
-Before beginning, ensure you have the following installed on Windows 11:
+Before starting, ensure you have the following installed on Windows 11:
 
 ### A. Python 3.11 or 3.12 (64-bit)
-1. Download from python.org: [Python 3.11.x Windows Installer](https://www.python.org/downloads/windows/) (or 3.12).
-2. **Crucial:** When running the installer, check the box:  
+1. Download from python.org: [Python Windows Installer](https://www.python.org/downloads/windows/).
+2. **Crucial:** In the installer, check:  
    ☑ **"Add python.exe to PATH"**
-3. Select **"Customize installation"** $\rightarrow$ ensure pip and tcl/tk are checked $\rightarrow$ install for all users or current user.
-4. Verify in **Windows Terminal** (PowerShell or Command Prompt):
+3. Verify in PowerShell:
    ```powershell
    python --version
    pip --version
    ```
-   *Expected output: Python 3.11.x (or 3.12.x)*
 
-### B. Git for Windows
-1. Download and install [Git for Windows](https://git-scm.com/download/win).
-2. Accept the default configuration options (using Windows Terminal and credential manager).
-3. Verify:
+### B. Node.js & npm (v18, v20, or v22)
+1. Download from nodejs.org: [Node.js LTS Windows Installer](https://nodejs.org/).
+2. Verify in PowerShell:
+   ```powershell
+   node -v
+   npm -v
+   ```
+
+### C. Git for Windows
+1. Download from [Git for Windows](https://git-scm.com/download/win).
+2. Verify:
    ```powershell
    git --version
    ```
-
-### C. (Optional but Recommended) Windows Terminal
-Windows 11 comes with Windows Terminal pre-installed. You can find it by searching "Terminal" in the Start Menu.
 
 ---
 
 ## 2. Clone the Repository & Directory Setup
 
-Open **Windows Terminal** (PowerShell) and navigate to your preferred workspace (e.g., `C:\Projects` or `C:\Users\<YourUser>\Projects`):
+Open **Windows Terminal** (PowerShell) and navigate to your workspace folder:
 
 ```powershell
-# Create projects folder if it doesn't exist
-mkdir C:\Projects -ErrorAction SilentlyContinue
+# Navigate to your workspace
 cd C:\Projects
 
 # Clone repository
@@ -49,165 +50,130 @@ cd ETFInvesting
 
 ---
 
-## 3. Create and Activate a Python Virtual Environment
+## 3. Backend Setup & Virtual Environment
 
-Using a virtual environment isolates project packages and prevents version conflicts.
+Set up the Python virtual environment and install backend dependencies:
 
 ```powershell
 # Create the virtual environment
 python -m venv .venv
 
-# If PowerShell blocks script activation, temporarily allow it for this session:
+# If PowerShell blocks script execution, bypass policy for this session:
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 # Activate the virtual environment
 .\.venv\Scripts\Activate.ps1
-```
 
-Once activated, your terminal prompt will show `(.venv) PS C:\Projects\ETFInvesting>`.
-
----
-
-## 4. Install Dependencies
-
-Upgrade `pip` and install `RS-ETF-SCANNER` in editable mode:
-
-```powershell
-# Upgrade pip, setuptools, and wheel
-python -m pip install --upgrade pip setuptools wheel
-
-# Install all package dependencies and development tools
-pip install -e .
-```
-
-*Note on compiled packages (DuckDB, pyarrow, vectorbt):*  
-Modern wheels for Windows 11 are pre-compiled and install automatically without needing Visual Studio C++ build tools.
-
----
-
-## 5. Verify the Installation & Run Test Suite
-
-Verify that the CLI command `rsscan` is registered and functional:
-
-```powershell
-rsscan --help
-```
-
-Run the automated test suite to ensure all 41 unit and integration tests pass:
-
-```powershell
-pytest -v
+# Upgrade pip and install required backend packages
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 ---
 
-## 6. End-to-End Pipeline Execution
+## 4. Frontend Setup
 
-Run the complete pipeline sequence to create the DuckDB database, fetch market prices, backfill scores, and generate reports:
+Install frontend dependencies using npm:
 
 ```powershell
-# Step 1: Initialize DuckDB database and load 34 ETF universe
-rsscan init
-
-# Step 2: Download 3 years of daily OHLCV prices from Yahoo Finance
-rsscan fetch --full
-
-# Step 3: Run vectorized historical backfill across all dates & schemes
-rsscan backfill
-
-# Step 4: Compute today's leadership ratings and generate markdown/CSV reports
-rsscan score
+# Install frontend packages (Vite, Chart.js, Lucide)
+cd frontend
+npm install
+cd ..
 ```
-
-You will see the leadership table displayed in full color in your terminal, and output reports generated in:
-- `output/rs_ratings_YYYY-MM-DD.csv`
-- `output/rs_ratings_YYYY-MM-DD.md`
 
 ---
 
-## 7. Launch the Interactive Web Dashboard
+## 5. Verify the Test Suite (Pytest)
 
-Launch the FastAPI web server and open the browser interface:
+Run all 24 acceptance and unit tests to ensure everything is working correctly:
 
 ```powershell
-rsscan serve --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
-
-Open your browser and navigate to:
-👉 **[http://localhost:8000](http://localhost:8000)**
-
-### Web Dashboard Features:
-- **Interactive KPI Cards:** Total universe, ranked count, qualified count, elite count, and benchmark details.
-- **Dynamic Filter Tabs:**
-  - `All ETFs`: Complete 34-ETF list.
-  - `Elite (RS ≥ 90)`: Top momentum leaders.
-  - `Qualified (RS ≥ 70 & Mansfield > 0)`: Actionable Stage-2 leaders.
-  - `Top 10%`: Top decile candidates.
-  - `Divergence Alert`: ETFs where short-term momentum diverges from trailing 1-year returns.
-  - `Excluded`: New listings with $< 252$ trading days.
-- **Historical Charting Modal:** Click on any ETF row to inspect price, benchmark, Mansfield RS line, and 1–99 RS rating history.
-- **Empirical Backtest Modal:** Review forward return distributions, hit rates, turnover, and vectorbt top-5 portfolio rotation metrics.
-- **One-Click Re-Scan:** Trigger daily updates directly from the top bar.
-
-To stop the server, press `Ctrl + C` in the terminal.
+*Expected: 24 passed in ~4 seconds.*
 
 ---
 
-## 8. Automating Daily Runs via Windows Task Scheduler
+## 6. How to Run the Application
 
-To automatically update rankings every weekday at 17:00 IST (after NSE market close):
+You will run the application in two terminal tabs: one for the backend API server and one for the frontend UI dev server.
 
-### Method A: One-Line PowerShell Command (Recommended)
-
-Run PowerShell as **Administrator**:
+### Terminal 1: Start the Backend Server
+From the project root (`C:\Projects\ETFInvesting`):
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute "C:\Projects\ETFInvesting\.venv\Scripts\python.exe" -Argument "-m rsscan.cli run-daily" -WorkingDirectory "C:\Projects\ETFInvesting"
-$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 5:00PM
-Register-ScheduledTask -TaskName "RS_ETF_Scanner_Daily" -Action $action -Trigger $trigger -Description "Daily RS-ETF-SCANNER automated scoring after market close"
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
 ```
 
-### Method B: Task Scheduler GUI
-
-1. Press `Win + R`, type `taskschd.msc`, and press **Enter**.
-2. Click **Create Basic Task...** in the right-hand panel.
-3. Name: `RS_ETF_Scanner_Daily`.
-4. Trigger: **Weekly** $\rightarrow$ Check **Monday, Tuesday, Wednesday, Thursday, Friday** $\rightarrow$ Set time to `17:00:00`.
-5. Action: **Start a program**.
-   - **Program/script:** `C:\Projects\ETFInvesting\.venv\Scripts\python.exe`
-   - **Add arguments:** `-m rsscan.cli run-daily`
-   - **Start in:** `C:\Projects\ETFInvesting`
-6. Click **Finish**.
+- **Backend API:** `http://127.0.0.1:8000`
+- **Swagger Interactive API Docs:** `http://127.0.0.1:8000/docs`
+- **Health Check:** `http://127.0.0.1:8000/api/health`
 
 ---
 
-## 9. Troubleshooting & FAQ
+### Terminal 2: Start the Frontend UI Server
+Open a second PowerShell tab in the project root:
 
-### Issue: "cannot be loaded because running scripts is disabled on this system"
-**Cause:** Windows PowerShell execution policy restricts running scripts by default.  
-**Fix:** Run this in PowerShell before activating `.venv`:
+```powershell
+# Start Vite frontend dev server:
+cd frontend
+npm run dev
+
+# (Alternatively, you can run directly from root):
+npm run dev
+```
+
+- **Web Dashboard:** 👉 **`http://localhost:5173`**
+- The frontend will automatically connect to your backend on port 8000 via Vite's proxy.
+
+---
+
+## 7. Direct Command-Line Tools (CLI)
+
+You can also run all quantitative engines directly from the terminal without the web server:
+
+### A. Run Daily Scanner
+```powershell
+.\.venv\Scripts\python.exe -m backend.scanner --config config/strategy_v1.yaml
+```
+- Fetches latest market prices.
+- Computes momentum score and ranks all 34 ETFs.
+- Evaluates the 5 qualification filters and Nifty 500 regime.
+- Displays colored terminal tables and saves output to `output/scan_YYYY-MM-DD.md` and `.csv`.
+
+### B. Run Backtester Simulation
+```powershell
+.\.venv\Scripts\python.exe -m backend.backtest --config config/strategy_v1.yaml --start 2023-01-01
+```
+- Runs daily event-loop backtester with zero lookahead bias.
+- Generates equity curves, closed trades log, metrics JSON, and summary markdown in `output/backtest_<run_id>/`.
+
+### C. Run Parameter Sweeps (E1–E15)
+```powershell
+.\.venv\Scripts\python.exe -m backend.sweep
+```
+- Replays parameter variations across weights, skips, vol adjustment, ATR stops, exit ranks, max positions, and sizing schemes.
+- Writes full comparison matrix to `output/sweeps/<sweep_id>/results.csv`.
+
+---
+
+## 8. Windows Troubleshooting & FAQ
+
+### Issue: "running scripts is disabled on this system"
+**Cause:** Windows PowerShell execution policy defaults to Restricted.  
+**Fix:** Run this before activating `.venv`:
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-### Issue: "Filename too long" or Git clone errors
-**Cause:** Windows default MAX_PATH limit (260 characters).  
-**Fix:** Run in PowerShell as Administrator:
-```powershell
-git config --system core.longpaths true
-```
-
 ### Issue: Port 8000 is already in use
-**Cause:** Another application is using port 8000.  
-**Fix:** Specify a different port when running `rsscan serve`:
+**Cause:** Another application is occupying port 8000.  
+**Fix:** Start the backend on another port (e.g. 8001):
 ```powershell
-rsscan serve --port 8080
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload --reload-dir backend
 ```
-Then open `http://localhost:8080`.
+*(Update `target: 'http://127.0.0.1:8001'` in `frontend/vite.config.js`).*
 
-### Issue: Yahoo Finance rate limiting / network timeout
-**Cause:** Temporary network block or timeout.  
-**Fix:** The fetch engine uses `tenacity` retry with exponential backoff and offline fallbacks. If running offline, you can run:
-```powershell
-rsscan fetch --offline
-```
+### Issue: Offline Execution / Yahoo Finance Rate Limiting
+The data layer automatically caches all downloaded data into `data/cache.duckdb`. If offline, the system seamlessly falls back to pre-packaged historical datasets in `data/fallback/`.

@@ -1,7 +1,7 @@
 """
 Scanner mode: Run on latest market data, rank ETF universe, evaluate qualification filters,
 and produce a Buy / Hold / Sell action list.
-CLI: python -m src.scanner --config config/strategy_v1.yaml [--holdings holdings.csv]
+CLI: python -m backend.scanner --config config/strategy_v1.yaml [--holdings holdings.csv]
 """
 
 import argparse
@@ -14,7 +14,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from .config import StrategyConfig, load_config
+from .config import StrategyConfig, load_config, resolve_path
 from .data import CacheManager, align_universe, download_ticker, validate_series
 from .filters import check_regime, evaluate_etf_filters
 from .indicators import compute_all_indicators
@@ -33,7 +33,7 @@ console = Console()
 
 
 def load_universe(universe_path: str = "config/universe.csv") -> pd.DataFrame:
-    p = Path(universe_path)
+    p = resolve_path(universe_path)
     if not p.exists():
         raise FileNotFoundError(f"Universe file not found: {p}")
     return pd.read_csv(p)
