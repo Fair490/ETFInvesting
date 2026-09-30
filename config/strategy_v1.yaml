@@ -43,14 +43,14 @@ portfolio:
   rebalance_offset_days: 0
 
 exits:
-  rank_exit:       {enabled: true, exit_rank: 6}
+  rank_exit:       {enabled: true, exit_rank: 10}
   weekly_trend_break: {enabled: true, ma_days: 150}
   initial_stop:
-    mode: "percent"
+    mode: "atr"
     atr_multiple: 3.0
     percent: 0.15
   trailing_stop:
-    mode: "percent"
+    mode: "atr"
     atr_multiple: 3.0
     percent: 0.20
   stop_check_price: "close"
@@ -64,5 +64,5 @@ execution:
 
 backtest:
   initial_capital: 1000000
-  start: "2021-01-01"
+  start: "2019-01-01"
   end: null

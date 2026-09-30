@@ -5,7 +5,7 @@ Unit tests for data.py
 import numpy as np
 import pandas as pd
 
-from backend.data import CacheManager, align_universe, validate_series
+from src.data import CacheManager, align_universe, validate_series
 
 
 def test_cache_manager(tmp_path):

@@ -5,8 +5,8 @@ Unit tests for ranking.py
 import numpy as np
 import pandas as pd
 
-from backend.config import RankingConfig
-from backend.ranking import rank_universe_on_date
+from src.config import RankingConfig
+from src.ranking import rank_universe_on_date
 
 
 def test_ranking_logic_and_tie_breaking():

@@ -2,148 +2,79 @@
 
 A complete quantitative ETF momentum scanning, ranking, and event-driven backtesting platform for Indian National Stock Exchange (NSE) Exchange Traded Funds (ETFs).
 
-Built strictly according to the **ETF Momentum Scanner + Backtester: Build Specification (v1)** with a clean, decoupled architecture: **`backend/`** (FastAPI + Strategy Core) and **`frontend/`** (Vite + Modern UI).
+Built strictly according to the **ETF Momentum Scanner + Backtester: Build Specification (v1)**.
 
 ---
 
 ## 1. System Architecture
 
-The project is cleanly divided into two dedicated folders:
+The system has two operational modes built on one shared core:
+
+1. **Scanner (`src/scanner.py`):** Runs on the latest market data, ranks the 34-ETF universe, evaluates all qualification filters with exact pass/fail reasons, checks benchmark regime, and outputs an actionable Buy / Hold / Sell sheet.
+2. **Backtester (`src/backtest.py`):** Replays the exact same logic day-by-day historically with zero look-ahead bias, tracking daily ATR trailing stops, weekly trend breaks, monthly rebalances, and realistic execution costs.
+3. **Parameter Sweeps (`src/sweep.py`):** Executes experiments E1 through E15 (ranking weights, recent skip, vol adjustment, stop multiples, exit bands, position limits, regime filters, sizing), saving structured results and metrics.
+
+> **Design Rule Enforced:** Scanner and backtester call the exact same functions for scoring, filtering, entry, sizing, and exits. There is no duplicated logic.
 
 ```
 ETFInvesting/
-├── backend/                # All Python strategy logic, data pipeline, and REST API
-│   ├── main.py             # FastAPI entrypoint (uvicorn backend.main:app)
-│   ├── config.py           # Pydantic configuration loader & path resolver
-│   ├── data.py             # DuckDB caching, yfinance fetch, calendar alignment
-│   ├── indicators.py       # Momentum lookbacks, Vol, SMAs, ATR, ADTV
-│   ├── filters.py          # 5 qualification filters & benchmark regime check
-│   ├── ranking.py          # Weighted composite score & tie-breaking ranking
-│   ├── portfolio.py        # Shared monthly rebalancing, stops, sizing & caps
-│   ├── scanner.py          # Latest date scan CLI and markdown/CSV exporter
-│   ├── backtest.py         # Daily event loop simulation (zero lookahead)
-│   ├── logs.py             # Backtest run persistence & comparison manager
-│   ├── metrics.py          # CAGR, Max DD, Sharpe, Sortino, Calmar, hit rate
-│   ├── sweep.py            # Parameter experiments (E1 to E15) runner
-│   └── report.py           # Trade and summary reporting utilities
-│
-├── frontend/               # Modern interactive Web Dashboard
-│   ├── package.json        # Dependencies (Vite, Chart.js, Lucide)
-│   ├── vite.config.js      # Proxy /api to http://127.0.0.1:8000 (bind 0.0.0.0:5173)
-│   ├── index.html          # Responsive dark-theme dashboard with 5 core tabs
-│   └── src/
-│       ├── main.js         # Reactive API client, chart controllers, tab switcher
-│       └── style.css       # Custom scrollbars and transitions
-│
 ├── config/
 │   ├── strategy_v1.yaml    # Strategy configuration (Pydantic validated)
 │   └── universe.csv        # 34 NSE ETFs with themes and asset classes
-│
-├── output/
-│   └── backtests/          # Dedicated directory storing JSON logs of all backtest runs
-│
-├── tests/                  # 24 automated unit & acceptance tests (pytest)
-│   ├── test_acceptance.py  # Specification Section 14 verification
-│   ├── test_data.py        # Caching, validation, alignment tests
-│   ├── test_filters.py     # ETF qualification and benchmark regime tests
-│   ├── test_indicators.py  # Mathematical formulas verification
-│   ├── test_metrics.py     # Performance metrics unit tests
-│   ├── test_ranking.py     # Scoring and tie-breaking unit tests
-│   ├── test_scanner.py     # Scanner output verification
-│   └── test_sweep.py       # Sweeps execution unit test
-│
-├── WINDOWS_SETUP.md        # Step-by-step setup guide for Windows 11
-├── requirements.txt        # Python dependencies
-└── package.json            # Root convenience scripts
+├── data/                   # DuckDB incremental price cache and metadata
+├── src/
+│   ├── data.py             # Incremental download, caching, calendar alignment, validation
+│   ├── indicators.py       # R1M, R3M, R6M, R12M, Vol6M, SMAs, Slope, 52w High, ATR14, ADTV
+│   ├── ranking.py          # Momentum score, volatility-adjustment, rank ordering
+│   ├── filters.py          # Qualification gates and benchmark regime filter
+│   ├── portfolio.py        # Shared entry/exit, sizing, stop tracking, and selection logic
+│   ├── scanner.py          # Latest date scan CLI and report exporter
+│   ├── backtest.py         # Daily event loop simulation and trade logger
+│   ├── sweep.py            # Parameter grid searches, walk-forward, and robustness checks
+│   ├── metrics.py          # CAGR, Max DD, Sharpe, Sortino, Calmar, hit rate, expectancy
+│   └── report.py           # Markdown and CSV report exporter
+└── tests/
+    ├── test_acceptance.py  # All 8 Build Spec acceptance tests
+    ├── test_data.py        # Data validation and caching tests
+    ├── test_filters.py     # Filter pass/fail and regime tests
+    ├── test_indicators.py  # Technical indicator calculation tests
+    ├── test_metrics.py     # Metric formulas and risk ratio tests
+    ├── test_ranking.py     # Ranking and tie-breaking tests
+    ├── test_scanner.py     # Scanner end-to-end integration tests
+    └── test_sweep.py       # Sweep execution tests
 ```
 
 ---
 
-## 2. Key Strategy Rules & Enhancements
+## 2. Universe & Classification
 
-1. **Liquidbees (`LIQUIDBEES.NS`) Cash Parking:**
-   - Excluded from momentum ranking (`cash_parking_instrument`). It is strictly used as the cash parking vehicle for idle capital when there are no trades or when capital is freed mid-month.
-2. **Backtest Period:**
-   - Configured for 3 to 5 years (default start: `2021-01-01` to current date) to ensure statistical reliability across full market cycles.
-3. **Exit Rules:**
-   - **Exit 1 (Rank Drop):** Liquidated at monthly rebalance if rank falls out of the Top 6 (`exit_rank: 6`).
-   - **Exit 2 (Hard Stop):** 15% hard stop loss from fill entry price (`initial_stop.mode: percent`, `percent: 0.15`).
-   - **Exit 3 (Trailing Stop):** 20% trailing stop loss from the highest close achieved since entry (`trailing_stop.mode: percent`, `percent: 0.20`).
-   - **Cash Parking:** Capital freed by a mid-month exit sits safely in the liquid fund earning daily interest until month-end.
-4. **Custom Strategy Tester / Weightage Playground:**
-   - Dedicated UI tab allowing interactive manipulation of momentum lookback weights ($w_{1m}, w_{3m}, w_{6m}, w_{12m}$), stops, and exit ranks with instant simulation and automated run persistence.
-5. **Multi-Timeframe Charting:**
-   - The ETF Chart Modal supports **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes while keeping SMA150, SMA200, and 52W High indicators mathematically accurate and visible.
-6. **Compare Logs Tab:**
-   - Stored backtest runs in `output/backtests/` are loaded into a dedicated comparison workspace featuring multi-run equity curve overlays and side-by-side risk/return metric bar charts.
+The universe maintains all **34 NSE ETFs** from `NSE_ETF_List.xlsx` categorized across:
+- **`equity_sectoral`**: Banking (`BANKBEES`, `PSUBNKBEES`, `PVTBANIETF`), IT (`ITBEES`), Pharma (`PHARMABEES`), Auto (`AUTOBEES`), FMCG (`FMCGIETF`), Metals (`METALIETF`), Oil & Gas (`OILIETF`), Power (`GROWWPOWER`), Infrastructure (`INFRABEES`), Realty (`MOREALTY`), Consumption (`CONSUMBEES`), Manufacturing (`MAKEINDIA`), Defence (`MODEFENCE`), Electric Vehicles (`GROWWEV`), Digital (`TNIDETF`), MNC (`MNC`), PSU (`CPSEETF`), Bharat 22 (`ICICIB22`), Broad indices (`NIFTYBEES`, `JUNIORBEES`, `MIDCAPETF`, `HDFCSML250`), and Factor strategies (`HDFCMOMENT`, `LOWVOLIETF`, `ALPL30IETF`, `MOMMIDCAP`).
+- **`commodity`**: Gold (`GOLDBEES`), Silver (`SILVERBEES`).
+- **`us_equity`**: Nasdaq 100 (`MON100`).
+- **`intl_equity`**: Hang Seng (`HNGSNGBEES`).
+- **`debt_cash`**: Liquid BeES (`LIQUIDBEES`), Long-Term Gilt (`LTGILTBEES`).
+
+**Benchmark Index:** Nifty 500 (`^CRSLDX`).
 
 ---
 
-## 3. Quick Start
+## 3. Mathematical Methodology
 
-### 3.1 Python Environment & Backend Server
-
-Activate your virtual environment and run the backend server:
-
-```bash
-# Windows:
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
-
-# Linux / macOS:
-./.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
-```
-
-- API server runs at: `http://127.0.0.1:8000`
-- Interactive Swagger docs: `http://127.0.0.1:8000/docs`
-
-### 3.2 Frontend Development Server
-
-In a second terminal, start Vite:
-
-```bash
-cd frontend
-npm run dev
-```
-
-- Dashboard opens at: `http://localhost:5173`
-- All `/api/*` requests automatically proxy to the backend on port 8000.
-
----
-
-## 4. CLI Tools & Automated Tests
-
-```bash
-# 1. Run live scanner CLI
-python -m backend.scanner --config config/strategy_v1.yaml
-
-# 2. Run historical backtest CLI
-python -m backend.backtest --config config/strategy_v1.yaml --start 2021-01-01
-
-# 3. Run all parameter sweeps (E1 to E15)
-python -m backend.sweep
-
-# 4. Run full pytest test suite (all 24 tests)
-pytest tests/ -v
-```
-
----
-
-## 5. Mathematical Methodology
-
-### 5.1 Return Lookbacks & Volatility
+### 3.1 Return Lookbacks & Volatility
 - Returns: $R_N = \frac{\text{Close}[t - \text{skip}]}{\text{Close}[t - \text{skip} - N]} - 1$, with $N \in \{21, 63, 126, 252\}$ and configurable `skip_recent_days` (default 0).
 - 6-Month Annualized Volatility:
   $$\text{vol}_{6\text{m}} = \text{std}(\text{daily returns over } 126 \text{ days}) \times \sqrt{252}$$
 
-### 5.2 Momentum Score & Ranking
+### 3.2 Momentum Score & Ranking
 - Raw Score:
   $$\text{Raw} = 0.10 \times R_{1\text{m}} + 0.40 \times R_{3\text{m}} + 0.30 \times R_{6\text{m}} + 0.20 \times R_{12\text{m}}$$
 - Volatility-Adjusted Score:
   $$\text{Score} = \frac{\text{Raw}}{\text{vol}_{6\text{m}}}$$
-- **Eligibility:** Minimum 260 trading days of history and 63-day ADTV $\ge$ Rs 1 Crore. `LIQUIDBEES.NS` is excluded from ranking.
+- **Eligibility Check:** Minimum 260 trading days of history and 63-day ADTV $\ge$ Rs 1 Crore.
 - **Rank 1:** Highest score. Ties broken by higher $R_{6\text{m}}$.
 
-### 5.3 Qualification Filters
+### 3.3 Qualification Filters
 An ETF is qualified only if all enabled filters pass:
 1. `above_sma150`: $\text{Close} > \text{SMA}_{150}$
 2. `sma150_rising`: $\text{SMA}_{150}[t] > \text{SMA}_{150}[t - 20]$
@@ -151,37 +82,59 @@ An ETF is qualified only if all enabled filters pass:
 4. `near_52w_high`: $(1 - \text{Close} / \text{High}_{52\text{w}}) \le 0.20$
 5. `positive_6m_return`: $R_{6\text{m}} > 0$
 
-### 5.4 Benchmark Regime Filter
+### 3.4 Benchmark Regime Filter
 $$\text{Regime OK} = \text{Nifty 500 Close} > \text{SMA}_{200}(\text{Nifty 500})$$
-If false, new entries into `equity_sectoral` are blocked. Existing holdings are unaffected.
+If false, new entries in `equity_sectoral` are blocked. Existing holdings are unaffected.
 
-### 5.5 Portfolio Rebalance & Stops
+### 3.5 Portfolio Rebalance & Stops
 - **Monthly Rebalance:** Top candidates selected up to `max_positions` (6) within `entry_rank_limit` (6) of qualified list.
 - **Concentration Caps:** Max 2 positions per theme, max 2 in commodities, max 2 in US equities.
-- **Rank Exit:** Any holding dropping below rank 6 at monthly rebalance is marked SELL.
-- **Daily Stops:**
-  - 15% hard stop from entry price.
-  - 20% trailing stop from highest close achieved since entry. Trailing stops strictly never move down.
+- **Rank Exit:** Any holding dropping below rank 10 is marked SELL.
+- **Daily Stops:** Trailing stop = $\max(\text{previous\_stop}, \text{highest\_close} - 3 \times \text{ATR}_{14})$. Trailing stops strictly never move down.
 - **Weekly Trend Break:** Weekly close below 150-day SMA triggers exit at next open.
 - **Execution:** Signals evaluated at Close of day $t$; orders executed at Open of day $t+1$ with slippage and costs.
-- **Cash Management:** Freed mid-month exit proceeds park in liquid fund until month-end.
 
 ---
 
-## 6. Automated Test Suite (Pytest)
+## 4. Usage Commands
 
-Run all 24 unit and acceptance tests:
+### 4.1 Run the Scanner
+```bash
+# Scan latest market data with empty portfolio
+python -m src.scanner --config config/strategy_v1.yaml
+
+# Scan with an existing holdings file
+python -m src.scanner --config config/strategy_v1.yaml --holdings holdings.csv
+```
+Outputs console tables and exports `output/scan_YYYY-MM-DD.csv` and `output/scan_YYYY-MM-DD.md`.
+
+### 4.2 Run the Backtester
+```bash
+python -m src.backtest --config config/strategy_v1.yaml --start 2023-09-01
+```
+Outputs strategy performance summary vs Nifty 500 benchmark, exporting `equity_curve.csv`, `trades.csv`, `positions.csv`, `metrics.json`, and `report.md` into `output/backtest_<run_id>/`.
+
+### 4.3 Run Parameter Sweeps (E1–E15)
+```bash
+python -m src.sweep
+```
+Replays single-factor parameter variations (ranking weights, lookbacks, stops, exit bands, position counts, regime) and outputs comparative performance tables into `output/sweeps/<sweep_id>/results.csv`.
+
+---
+
+## 5. Acceptance Test Verification
+
+All 8 acceptance tests defined in **Section 14** of the specification are verified via `pytest`:
 
 ```bash
-pytest tests/ -v
+pytest -v
 ```
 
-### Acceptance Tests Verified (Section 14):
-1. **Test 1:** Hand-calculated return and score example matches code to 4 decimal places.
-2. **Test 2:** Truncating data at $t$ produces identical indicators and signals at $t$ (strictly zero look-ahead).
+1. **Test 1:** Hand-calculated return and score example (Rs 80/90/100/110/120) matches code to 4 decimal places (1M: 9.09%, 3M: 20%, 6M: 33.33%, 12M: 50%, Raw: 21.31 at 0.4/0.3/0.2/0.1).
+2. **Test 2:** Truncating data at $t$ and recomputing produces identical indicators and signals at $t$ (strictly zero look-ahead).
 3. **Test 3:** No trade is ever filled on the same bar as its signal (signal at close of $t$, fill at open of $t+1$).
 4. **Test 4:** Concentration limits (theme and asset class caps) are never violated on any backtest day.
 5. **Test 5:** Trailing stops strictly never decrease when prices drop or ATR expands.
 6. **Test 6:** Accounting identity ($\text{Equity} = \text{Cash} + \sum \text{Position Values}$) holds exactly on every single day.
-7. **Test 7:** Disabling all filters and setting `max_positions = 1` mathematically reduces to holding top-ranked ETF monthly.
-8. **Test 8:** Scanner and backtest selection logic return identical buy and sell signals when given identical inputs.
+7. **Test 7:** Disabling all filters and setting `max_positions = 1` mathematically reduces to holding the top-ranked ETF monthly.
+8. **Test 8:** Scanner and backtest selection logic return identical buy and sell signals when given identical inputs on any date.

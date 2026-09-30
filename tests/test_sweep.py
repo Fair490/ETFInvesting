@@ -4,8 +4,8 @@ Integration tests for sweep.py
 
 import pandas as pd
 
-from backend.config import StrategyConfig
-from backend.sweep import run_experiment
+from src.config import StrategyConfig
+from src.sweep import run_experiment
 
 
 def test_run_single_experiment():

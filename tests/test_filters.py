@@ -4,8 +4,8 @@ Unit tests for filters.py
 
 import pandas as pd
 
-from backend.config import FiltersConfig, RegimeConfig
-from backend.filters import check_regime, evaluate_etf_filters, is_entry_allowed_by_regime
+from src.config import FiltersConfig, RegimeConfig
+from src.filters import check_regime, evaluate_etf_filters, is_entry_allowed_by_regime
 
 
 def test_evaluate_etf_filters():

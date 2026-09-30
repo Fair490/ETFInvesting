@@ -110,18 +110,12 @@ def compute_trade_metrics(trades_df: pd.DataFrame, starting_capital: float) -> D
     expectancy = (hit_rate * avg_win) + ((1.0 - hit_rate) * avg_loss)
     avg_holding = float(trades_df["holding_days"].mean())
 
-    gross_win = float(wins.sum()) if len(wins) > 0 else 0.0
-    gross_loss = abs(float(losses.sum())) if len(losses) > 0 else 0.0
-    profit_factor = float(gross_win / gross_loss) if gross_loss > 0 else (10.0 if gross_win > 0 else 0.0)
-
     exit_reasons = trades_df["exit_reason"].value_counts().to_dict()
     total_costs = float(trades_df["total_costs"].sum())
     costs_pct = (total_costs / starting_capital) * 100.0 if starting_capital > 0 else 0.0
 
     return {
         "n_trades": n_trades,
-        "total_trades": n_trades,
-        "profit_factor": profit_factor,
         "hit_rate": hit_rate,
         "avg_win": avg_win,
         "avg_loss": avg_loss,

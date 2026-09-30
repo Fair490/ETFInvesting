@@ -13,15 +13,15 @@ Acceptance Tests for ETF Momentum Scanner + Backtester (Specification Section 14
 import numpy as np
 import pandas as pd
 
-from backend.backtest import BacktestEngine
-from backend.config import StrategyConfig
-from backend.indicators import compute_all_indicators
-from backend.portfolio import (
+from src.backtest import BacktestEngine
+from src.config import StrategyConfig
+from src.indicators import compute_all_indicators
+from src.portfolio import (
     Position,
     run_monthly_rebalance_selection,
     update_position_stops,
 )
-from backend.ranking import compute_raw_score
+from src.ranking import compute_raw_score
 
 
 def test_acceptance_1_hand_calculated_example():

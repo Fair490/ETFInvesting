@@ -5,7 +5,7 @@ Unit tests for indicators.py
 import numpy as np
 import pandas as pd
 
-from backend.indicators import (
+from src.indicators import (
     compute_52w_high,
     compute_atr,
     compute_dist_from_high,

@@ -220,20 +220,5 @@ __marimo__/
 # Project specific
 data/*.duckdb
 data/*.duckdb.wal
-output/*.csv
-output/*.md
-output/backtest_*
-output/sweeps/
-output/backtests/run_*.json
-!output/backtests/
-!output/backtests/.gitkeep
-!output/backtests/baseline_v1_run.json
+output/
 
-
-# Node / Frontend
-node_modules/
-frontend/node_modules/
-dist/
-frontend/dist/
-.vite/
-frontend/.vite/
