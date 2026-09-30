@@ -129,7 +129,40 @@ npm run dev
 
 ---
 
-## 7. Direct Command-Line Tools (CLI)
+## 7. Key Features & How to Use the UI
+
+### Tab 1: Momentum Rankings (Scanner)
+- Displays latest rankings of the 34 NSE ETFs.
+- **`LIQUIDBEES.NS` Exclusion:** Liquidbees is excluded from momentum rankings and is used strictly for parking idle or freed cash when there is no trade.
+- **Multi-Timeframe Chart Modal:** Click any ETF row to inspect price action with **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes with SMA150, SMA200, and 52W High indicators intact.
+
+### Tab 2: Backtest Engine
+- Evaluates the strategy over a 3 to 5 year history (`2021-01-01` to current date).
+- **Exit Rules:**
+  - **Exit 1:** Position falls out of the top 6 at monthly rebalance (`exit_rank: 6`).
+  - **Exit 2:** 15% hard stop from entry price.
+  - **Exit 3:** 20% trailing stop from highest price since entry.
+  - **Cash Parking:** Capital freed by mid-month exit sits in liquid fund until month-end.
+- Automatically saves run logs to `output/backtests/`.
+
+### Tab 3: Custom Strategy Tester (Weightage Playground)
+- Interactively test different momentum lookback weights ($w_{1m}, w_{3m}, w_{6m}, w_{12m}$) using real-time sliders.
+- Choose between built-in presets (*Default*, *Equal Weight*, *Intermediate Trend*, *Short-Term*, *Long-Term*) or create custom setups.
+- Adjust hard stop %, trailing stop %, and monthly exit ranks.
+- Click **"Run Custom Simulation"** to instantly execute an event-driven backtest, inspect the equity curve, and automatically save the run artifact.
+
+### Tab 4: Compare Logs
+- Loads all saved backtest run artifacts from `output/backtests/`.
+- **Multi-Run Equity Overlay:** Select any combination of runs to plot their equity curves simultaneously over the Benchmark Nifty 500 curve.
+- **Performance Bar Chart:** Side-by-side comparison of CAGR, Max Drawdown, and Sharpe Ratio.
+- **Comparison Table:** Full metrics table with run name, weights, risk stops, CAGR, Sharpe, Win Rate, and Total Trades.
+
+### Tab 5: Parameter Sweeps (E1–E15)
+- Evaluates the 15 specification parameter sweeps across sensitivity tests.
+
+---
+
+## 8. Direct Command-Line Tools (CLI)
 
 You can also run all quantitative engines directly from the terminal without the web server:
 
@@ -144,9 +177,9 @@ You can also run all quantitative engines directly from the terminal without the
 
 ### B. Run Backtester Simulation
 ```powershell
-.\.venv\Scripts\python.exe -m backend.backtest --config config/strategy_v1.yaml --start 2023-01-01
+.\.venv\Scripts\python.exe -m backend.backtest --config config/strategy_v1.yaml --start 2021-01-01
 ```
-- Runs daily event-loop backtester with zero lookahead bias.
+- Runs daily event-loop backtester with zero lookahead bias over 3–5 years.
 - Generates equity curves, closed trades log, metrics JSON, and summary markdown in `output/backtest_<run_id>/`.
 
 ### C. Run Parameter Sweeps (E1–E15)
@@ -158,7 +191,7 @@ You can also run all quantitative engines directly from the terminal without the
 
 ---
 
-## 8. Windows Troubleshooting & FAQ
+## 9. Windows Troubleshooting & FAQ
 
 ### Issue: "running scripts is disabled on this system"
 **Cause:** Windows PowerShell execution policy defaults to Restricted.  

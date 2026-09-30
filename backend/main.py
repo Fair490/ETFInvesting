@@ -15,11 +15,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel
 import uvicorn
 
 from .backtest import BacktestEngine
 from .config import StrategyConfig, load_config, resolve_path
 from .data import CacheManager, align_universe, download_ticker
+from .logs import delete_backtest_run, get_backtest_run, list_backtest_runs, save_backtest_run
 from .metrics import compute_full_metrics
 from .portfolio import compute_target_weights, run_monthly_rebalance_selection
 from .ranking import rank_universe_on_date
@@ -40,6 +42,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class CustomBacktestPayload(BaseModel):
+    name: Optional[str] = "Custom Strategy"
+    w1: float = 0.10
+    w3: float = 0.40
+    w6: float = 0.30
+    w12: float = 0.20
+    skip_recent_days: int = 0
+    volatility_adjust: bool = True
+    initial_stop_pct: float = 0.15
+    trailing_stop_pct: float = 0.20
+    exit_rank: int = 6
+    start_date: Optional[str] = None
 
 
 @app.get("/favicon.ico")
@@ -90,8 +106,8 @@ def api_scan() -> Dict[str, Any]:
 
 
 @app.get("/api/history/{ticker}")
-def api_history(ticker: str) -> Dict[str, Any]:
-    """Returns price history and indicators for a given ETF."""
+def api_history(ticker: str, timeframe: str = "daily") -> Dict[str, Any]:
+    """Returns price history and indicators for a given ETF with timeframe options: daily, weekly, monthly, yearly."""
     try:
         cfg = load_config("config/strategy_v1.yaml")
         cache_mgr = CacheManager()
@@ -101,10 +117,29 @@ def api_history(ticker: str) -> Dict[str, Any]:
 
         from .indicators import compute_all_indicators
         ind = compute_all_indicators(df)
-        sub = ind.tail(252).copy().replace({np.nan: None})
+
+        tf = timeframe.lower().strip()
+        if tf in ("weekly", "1w", "w"):
+            sub = ind.resample("W-FRI").last().dropna(subset=["Close"]).tail(156).copy().replace({np.nan: None})
+        elif tf in ("monthly", "1m", "m"):
+            freq = "ME" if hasattr(pd, "Period") else "M"
+            try:
+                sub = ind.resample(freq).last().dropna(subset=["Close"]).tail(60).copy().replace({np.nan: None})
+            except Exception:
+                sub = ind.resample("M").last().dropna(subset=["Close"]).tail(60).copy().replace({np.nan: None})
+        elif tf in ("yearly", "1y", "y"):
+            freq = "YE" if hasattr(pd, "Period") else "Y"
+            try:
+                sub = ind.resample(freq).last().dropna(subset=["Close"]).copy().replace({np.nan: None})
+            except Exception:
+                sub = ind.resample("Y").last().dropna(subset=["Close"]).copy().replace({np.nan: None})
+        else:
+            tf = "daily"
+            sub = ind.tail(252).copy().replace({np.nan: None})
 
         return {
             "ticker": ticker,
+            "timeframe": tf,
             "dates": [d.strftime("%Y-%m-%d") for d in sub.index],
             "close": sub["Close"].tolist(),
             "sma_150": sub["sma_150"].tolist(),
@@ -181,7 +216,34 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         clean_trades = _clean_json_floats(trades_recs.to_dict(orient="records") if not trades_recs.empty else [])
         clean_equity = _clean_json_floats(eq_records[["date", "equity", "cash", "positions_val", "bench_equity"]].to_dict(orient="records"))
 
+        # Save baseline to logs
+        baseline_id = "baseline_v1_run"
+        w_dict = {
+            "m1": cfg.ranking.weights.m1 if hasattr(cfg.ranking.weights, "m1") else cfg.ranking.weights["m1"],
+            "m3": cfg.ranking.weights.m3 if hasattr(cfg.ranking.weights, "m3") else cfg.ranking.weights["m3"],
+            "m6": cfg.ranking.weights.m6 if hasattr(cfg.ranking.weights, "m6") else cfg.ranking.weights["m6"],
+            "m12": cfg.ranking.weights.m12 if hasattr(cfg.ranking.weights, "m12") else cfg.ranking.weights["m12"],
+        }
+        if not get_backtest_run(baseline_id):
+            save_backtest_run(
+                name="Baseline Strategy (Build Spec v1)",
+                parameters={
+                    "weights": w_dict,
+                    "skip_recent_days": cfg.ranking.skip_recent_days,
+                    "volatility_adjust": cfg.ranking.volatility_adjust,
+                    "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
+                    "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
+                    "exit_rank": cfg.exits.rank_exit.exit_rank,
+                    "start_date": cfg.backtest.start
+                },
+                metrics=clean_metrics,
+                equity_curve=clean_equity,
+                trades=clean_trades,
+                run_id=baseline_id
+            )
+
         response_payload = {
+            "run_id": baseline_id,
             "metrics": clean_metrics,
             "equity_curve": clean_equity,
             "trades": clean_trades
@@ -192,6 +254,122 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/backtest/custom")
+def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
+    """Runs a backtest simulation with custom user-defined weightages and exit parameters, saving to logs."""
+    try:
+        from .config import RankingWeights
+        cfg = load_config("config/strategy_v1.yaml")
+        cfg.ranking.weights = RankingWeights(
+            m1=float(payload.w1),
+            m3=float(payload.w3),
+            m6=float(payload.w6),
+            m12=float(payload.w12)
+        )
+        cfg.ranking.skip_recent_days = int(payload.skip_recent_days)
+        cfg.ranking.volatility_adjust = bool(payload.volatility_adjust)
+        cfg.exits.initial_stop.mode = "percent"
+        cfg.exits.initial_stop.percent = float(payload.initial_stop_pct)
+        cfg.exits.trailing_stop.mode = "percent"
+        cfg.exits.trailing_stop.percent = float(payload.trailing_stop_pct)
+        cfg.exits.rank_exit.exit_rank = int(payload.exit_rank)
+        if payload.start_date:
+            cfg.backtest.start = payload.start_date
+
+        universe_df = pd.read_csv(cfg.universe.file)
+        cache_mgr = CacheManager()
+
+        bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
+        etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
+        aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+
+        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+        results = engine.run()
+
+        bench_sub = bench_df.loc[results["equity_df"].index]["Close"]
+        bench_equity = (bench_sub / bench_sub.iloc[0]) * cfg.backtest.initial_capital
+
+        metrics = compute_full_metrics(
+            equity_df=results["equity_df"],
+            trades_df=results["trades_df"],
+            benchmark_equity=bench_equity,
+            starting_capital=cfg.backtest.initial_capital
+        )
+
+        eq_records = results["equity_df"].reset_index()
+        eq_records["date"] = eq_records["date"].dt.strftime("%Y-%m-%d")
+        eq_records["bench_equity"] = bench_equity.values
+        eq_records = eq_records.replace({np.nan: None})
+
+        trades_recs = results["trades_df"].copy()
+        if not trades_recs.empty:
+            trades_recs["entry_date"] = trades_recs["entry_date"].dt.strftime("%Y-%m-%d")
+            trades_recs["exit_date"] = trades_recs["exit_date"].dt.strftime("%Y-%m-%d")
+            trades_recs = trades_recs.replace({np.nan: None})
+
+        clean_metrics = _clean_json_floats(metrics)
+        clean_trades = _clean_json_floats(trades_recs.to_dict(orient="records") if not trades_recs.empty else [])
+        clean_equity = _clean_json_floats(eq_records[["date", "equity", "cash", "positions_val", "bench_equity"]].to_dict(orient="records"))
+
+        run_name = payload.name.strip() if payload.name and payload.name.strip() else f"Weights ({payload.w1*100:.0f}/{payload.w3*100:.0f}/{payload.w6*100:.0f}/{payload.w12*100:.0f})"
+
+        run_id = save_backtest_run(
+            name=run_name,
+            parameters={
+                "weights": cfg.ranking.weights,
+                "skip_recent_days": cfg.ranking.skip_recent_days,
+                "volatility_adjust": cfg.ranking.volatility_adjust,
+                "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
+                "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
+                "exit_rank": cfg.exits.rank_exit.exit_rank,
+                "start_date": cfg.backtest.start
+            },
+            metrics=clean_metrics,
+            equity_curve=clean_equity,
+            trades=clean_trades
+        )
+
+        return {
+            "run_id": run_id,
+            "name": run_name,
+            "metrics": clean_metrics,
+            "equity_curve": clean_equity,
+            "trades": clean_trades
+        }
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/logs")
+def api_list_logs() -> Dict[str, Any]:
+    """Returns a list of all saved backtest run logs."""
+    try:
+        runs = list_backtest_runs()
+        return {"runs": runs, "total": len(runs)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/logs/{run_id}")
+def api_get_log(run_id: str) -> Dict[str, Any]:
+    """Returns complete backtest run data (metrics, equity curve, trades) for a given run_id."""
+    data = get_backtest_run(run_id)
+    if not data:
+        raise HTTPException(status_code=404, detail=f"Log not found: {run_id}")
+    return data
+
+
+@app.delete("/api/logs/{run_id}")
+def api_delete_log(run_id: str) -> Dict[str, Any]:
+    """Deletes a backtest run log (or all if run_id == 'all')."""
+    success = delete_backtest_run(run_id)
+    if not success and run_id != "all":
+        raise HTTPException(status_code=404, detail=f"Log not found or could not be deleted: {run_id}")
+    return {"status": "success", "deleted": run_id}
 
 
 @app.get("/api/sweeps")

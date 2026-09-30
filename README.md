@@ -22,14 +22,15 @@ ETFInvesting/
 │   ├── portfolio.py        # Shared monthly rebalancing, stops, sizing & caps
 │   ├── scanner.py          # Latest date scan CLI and markdown/CSV exporter
 │   ├── backtest.py         # Daily event loop simulation (zero lookahead)
+│   ├── logs.py             # Backtest run persistence & comparison manager
 │   ├── metrics.py          # CAGR, Max DD, Sharpe, Sortino, Calmar, hit rate
 │   ├── sweep.py            # Parameter experiments (E1 to E15) runner
 │   └── report.py           # Trade and summary reporting utilities
 │
 ├── frontend/               # Modern interactive Web Dashboard
 │   ├── package.json        # Dependencies (Vite, Chart.js, Lucide)
-│   ├── vite.config.js      # Proxy /api to http://127.0.0.1:8000
-│   ├── index.html          # Responsive dark-theme dashboard
+│   ├── vite.config.js      # Proxy /api to http://127.0.0.1:8000 (bind 0.0.0.0:5173)
+│   ├── index.html          # Responsive dark-theme dashboard with 5 core tabs
 │   └── src/
 │       ├── main.js         # Reactive API client, chart controllers, tab switcher
 │       └── style.css       # Custom scrollbars and transitions
@@ -38,107 +39,92 @@ ETFInvesting/
 │   ├── strategy_v1.yaml    # Strategy configuration (Pydantic validated)
 │   └── universe.csv        # 34 NSE ETFs with themes and asset classes
 │
-├── data/                   # DuckDB incremental price cache and fallback data
-├── tests/                  # 24 unit and 8 Build Spec acceptance tests
-├── pyproject.toml          # Python package & pytest configuration
-└── requirements.txt        # Python dependencies (FastAPI, uvicorn, duckdb, etc.)
+├── output/
+│   └── backtests/          # Dedicated directory storing JSON logs of all backtest runs
+│
+├── tests/                  # 24 automated unit & acceptance tests (pytest)
+│   ├── test_acceptance.py  # Specification Section 14 verification
+│   ├── test_data.py        # Caching, validation, alignment tests
+│   ├── test_filters.py     # ETF qualification and benchmark regime tests
+│   ├── test_indicators.py  # Mathematical formulas verification
+│   ├── test_metrics.py     # Performance metrics unit tests
+│   ├── test_ranking.py     # Scoring and tie-breaking unit tests
+│   ├── test_scanner.py     # Scanner output verification
+│   └── test_sweep.py       # Sweeps execution unit test
+│
+├── WINDOWS_SETUP.md        # Step-by-step setup guide for Windows 11
+├── requirements.txt        # Python dependencies
+└── package.json            # Root convenience scripts
 ```
-
-> **Design Rule Enforced:** Scanner and backtester call the exact same functions in `backend/portfolio.py`, `backend/ranking.py`, and `backend/filters.py`. There is zero duplicated logic between live execution analysis and historical replay.
 
 ---
 
-## 2. Quick Start Guide
+## 2. Key Strategy Rules & Enhancements
 
-### Step 1: Backend Activation
-Activate the Python virtual environment and launch the FastAPI server:
+1. **Liquidbees (`LIQUIDBEES.NS`) Cash Parking:**
+   - Excluded from momentum ranking (`cash_parking_instrument`). It is strictly used as the cash parking vehicle for idle capital when there are no trades or when capital is freed mid-month.
+2. **Backtest Period:**
+   - Configured for 3 to 5 years (default start: `2021-01-01` to current date) to ensure statistical reliability across full market cycles.
+3. **Exit Rules:**
+   - **Exit 1 (Rank Drop):** Liquidated at monthly rebalance if rank falls out of the Top 6 (`exit_rank: 6`).
+   - **Exit 2 (Hard Stop):** 15% hard stop loss from fill entry price (`initial_stop.mode: percent`, `percent: 0.15`).
+   - **Exit 3 (Trailing Stop):** 20% trailing stop loss from the highest close achieved since entry (`trailing_stop.mode: percent`, `percent: 0.20`).
+   - **Cash Parking:** Capital freed by a mid-month exit sits safely in the liquid fund earning daily interest until month-end.
+4. **Custom Strategy Tester / Weightage Playground:**
+   - Dedicated UI tab allowing interactive manipulation of momentum lookback weights ($w_{1m}, w_{3m}, w_{6m}, w_{12m}$), stops, and exit ranks with instant simulation and automated run persistence.
+5. **Multi-Timeframe Charting:**
+   - The ETF Chart Modal supports **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes while keeping SMA150, SMA200, and 52W High indicators mathematically accurate and visible.
+6. **Compare Logs Tab:**
+   - Stored backtest runs in `output/backtests/` are loaded into a dedicated comparison workspace featuring multi-run equity curve overlays and side-by-side risk/return metric bar charts.
 
-**Windows (PowerShell / Command Prompt):**
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
-```
+---
 
-**Linux / macOS:**
+## 3. Quick Start
+
+### 3.1 Python Environment & Backend Server
+
+Activate your virtual environment and run the backend server:
+
 ```bash
+# Windows:
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
+
+# Linux / macOS:
 ./.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
 ```
 
-- API Base: `http://127.0.0.1:8000`
-- Interactive API Docs (Swagger): `http://127.0.0.1:8000/docs`
-- Health Check: `http://127.0.0.1:8000/api/health`
+- API server runs at: `http://127.0.0.1:8000`
+- Interactive Swagger docs: `http://127.0.0.1:8000/docs`
 
----
+### 3.2 Frontend Development Server
 
-### Step 2: Frontend Activation
-In a second terminal window, launch the Vite development server:
+In a second terminal, start Vite:
 
 ```bash
-# Navigate to frontend and start dev server:
 cd frontend
 npm run dev
-
-# Or directly from the project root:
-npm run dev
 ```
 
-Open your browser at:
-👉 **`http://localhost:5173`**
-
-The Vite frontend automatically proxies all `/api/*` requests to `http://127.0.0.1:8000`.
+- Dashboard opens at: `http://localhost:5173`
+- All `/api/*` requests automatically proxy to the backend on port 8000.
 
 ---
 
-## 3. Web Dashboard Features
+## 4. CLI Tools & Automated Tests
 
-1. **Live Momentum Rankings Table:**
-   - Real-time ranking of all 34 NSE ETFs
-   - 1M, 3M, 6M, 12M lookback returns
-   - 6M Volatility and Composite Momentum Score
-   - 63-day Average Daily Traded Value (ADTV in Rs Cr)
-   - 5 Qualification Filter pass/fail status
-   - Interactive Quick Filter chips: "All (34)", "Qualified Only", "Top 6", "Sectoral Equities", "Commodities", "Debt"
-   - Real-time search bar
-2. **Execution Action Sheet:**
-   - Real-time Nifty 500 benchmark regime gate (OK vs BLOCKED)
-   - Actionable BUY orders (top qualified candidates within concentration caps at 16.7% equal weight)
-   - Actionable SELL orders (positions breaching stop loss, weekly trend break, or exit rank)
-3. **Interactive Historical Charting Modal:**
-   - Click any ETF row to inspect 252-day daily Close, SMA 150, SMA 200, and 52-Week High.
-4. **Backtest Engine View:**
-   - One-click historical simulation
-   - KPI metric cards: CAGR, Max Drawdown, Sharpe, Sortino, Calmar, Win Rate, Profit Factor
-   - Interactive Strategy Equity Curve vs Benchmark (`^CRSLDX`)
-   - Closed Trades Log table with entry/exit dates, durations, and net returns
-5. **Parameter Sweeps View (E1–E15):**
-   - Evaluates sensitivity across lookback weights, skip days, volatility adjustment, ATR stop levels, exit ranks, max positions, and sizing schemes.
-
----
-
-## 4. CLI Tools & Terminal Execution
-
-All tools can be run directly from the command line:
-
-### 4.1 Scanner CLI
 ```bash
-# Scan latest market data with an empty portfolio:
+# 1. Run live scanner CLI
 python -m backend.scanner --config config/strategy_v1.yaml
 
-# Scan with an existing holdings file:
-python -m backend.scanner --config config/strategy_v1.yaml --holdings holdings.csv
-```
-Outputs colored terminal tables and exports `output/scan_YYYY-MM-DD.csv` and `output/scan_YYYY-MM-DD.md`.
+# 2. Run historical backtest CLI
+python -m backend.backtest --config config/strategy_v1.yaml --start 2021-01-01
 
-### 4.2 Backtester CLI
-```bash
-python -m backend.backtest --config config/strategy_v1.yaml --start 2023-01-01
-```
-Runs event loop simulation and exports `equity_curve.csv`, `trades.csv`, `positions.csv`, `metrics.json`, and `report.md` into `output/backtest_<run_id>/`.
-
-### 4.3 Parameter Sweeps CLI
-```bash
+# 3. Run all parameter sweeps (E1 to E15)
 python -m backend.sweep
+
+# 4. Run full pytest test suite (all 24 tests)
+pytest tests/ -v
 ```
-Replays all parameter sweeps and writes comparison metrics to `output/sweeps/<sweep_id>/results.csv`.
 
 ---
 
@@ -154,7 +140,7 @@ Replays all parameter sweeps and writes comparison metrics to `output/sweeps/<sw
   $$\text{Raw} = 0.10 \times R_{1\text{m}} + 0.40 \times R_{3\text{m}} + 0.30 \times R_{6\text{m}} + 0.20 \times R_{12\text{m}}$$
 - Volatility-Adjusted Score:
   $$\text{Score} = \frac{\text{Raw}}{\text{vol}_{6\text{m}}}$$
-- **Eligibility:** Minimum 260 trading days of history and 63-day ADTV $\ge$ Rs 1 Crore.
+- **Eligibility:** Minimum 260 trading days of history and 63-day ADTV $\ge$ Rs 1 Crore. `LIQUIDBEES.NS` is excluded from ranking.
 - **Rank 1:** Highest score. Ties broken by higher $R_{6\text{m}}$.
 
 ### 5.3 Qualification Filters
@@ -172,10 +158,13 @@ If false, new entries into `equity_sectoral` are blocked. Existing holdings are 
 ### 5.5 Portfolio Rebalance & Stops
 - **Monthly Rebalance:** Top candidates selected up to `max_positions` (6) within `entry_rank_limit` (6) of qualified list.
 - **Concentration Caps:** Max 2 positions per theme, max 2 in commodities, max 2 in US equities.
-- **Rank Exit:** Any holding dropping below rank 10 is marked SELL.
-- **Daily Stops:** Trailing stop = $\max(\text{previous\_stop}, \text{highest\_close} - 3 \times \text{ATR}_{14})$. Trailing stops strictly never move down.
+- **Rank Exit:** Any holding dropping below rank 6 at monthly rebalance is marked SELL.
+- **Daily Stops:**
+  - 15% hard stop from entry price.
+  - 20% trailing stop from highest close achieved since entry. Trailing stops strictly never move down.
 - **Weekly Trend Break:** Weekly close below 150-day SMA triggers exit at next open.
 - **Execution:** Signals evaluated at Close of day $t$; orders executed at Open of day $t+1$ with slippage and costs.
+- **Cash Management:** Freed mid-month exit proceeds park in liquid fund until month-end.
 
 ---
 

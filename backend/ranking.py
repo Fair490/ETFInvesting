@@ -48,7 +48,12 @@ def rank_universe_on_date(
     4. Rank 1 = highest score. Ties broken by higher R_6m.
     """
     rows = []
-    weights = ranking_cfg.weights.model_dump()
+    if hasattr(ranking_cfg.weights, "model_dump"):
+        weights = ranking_cfg.weights.model_dump()
+    elif hasattr(ranking_cfg.weights, "__dict__"):
+        weights = ranking_cfg.weights.__dict__
+    else:
+        weights = dict(ranking_cfg.weights)
 
     for _, u_row in universe_df.iterrows():
         ticker = u_row["ticker"]
@@ -88,7 +93,10 @@ def rank_universe_on_date(
         eligible = True
         reason = None
 
-        if not enabled:
+        if ticker == "LIQUIDBEES.NS" or theme == "cash" or asset_class == "debt_cash" and ticker.startswith("LIQUID"):
+            eligible = False
+            reason = "cash_parking_instrument"
+        elif not enabled:
             eligible = False
             reason = "disabled"
         elif history_len < min_history_days:
