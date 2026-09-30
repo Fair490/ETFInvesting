@@ -3,9 +3,10 @@ Data layer: download, incremental cache, validation, and alignment.
 """
 
 import logging
+from pathlib import Path
+import threading
 import time
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
@@ -15,59 +16,77 @@ import yfinance as yf
 logger = logging.getLogger("etf_momentum.data")
 
 _YFINANCE_AVAILABLE: Optional[bool] = None
+_DB_LOCK = threading.Lock()
+_MEM_CACHE: Dict[str, pd.DataFrame] = {}
 
 
 class CacheManager:
-    """Manages local caching in DuckDB."""
+    """Manages local caching in DuckDB with in-memory caching and thread locking."""
 
     def __init__(self, db_path: str = "data/cache.duckdb"):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
-    def _get_connection(self) -> duckdb.DuckDBPyConnection:
-        return duckdb.connect(str(self.db_path))
-
     def _init_db(self) -> None:
-        with self._get_connection() as con:
-            con.execute("""
-                CREATE TABLE IF NOT EXISTS metadata (
-                    ticker VARCHAR PRIMARY KEY,
-                    last_updated TIMESTAMP,
-                    row_count INTEGER,
-                    min_date DATE,
-                    max_date DATE,
-                    status VARCHAR
-                )
-            """)
-            con.execute("""
-                CREATE TABLE IF NOT EXISTS ohlcv (
-                    ticker VARCHAR,
-                    date DATE,
-                    open DOUBLE,
-                    high DOUBLE,
-                    low DOUBLE,
-                    close DOUBLE,
-                    volume DOUBLE,
-                    PRIMARY KEY (ticker, date)
-                )
-            """)
+        with _DB_LOCK:
+            try:
+                with duckdb.connect(str(self.db_path)) as con:
+                    con.execute("""
+                        CREATE TABLE IF NOT EXISTS metadata (
+                            ticker VARCHAR PRIMARY KEY,
+                            last_updated TIMESTAMP,
+                            row_count INTEGER,
+                            min_date DATE,
+                            max_date DATE,
+                            status VARCHAR
+                        )
+                    """)
+                    con.execute("""
+                        CREATE TABLE IF NOT EXISTS ohlcv (
+                            ticker VARCHAR,
+                            date DATE,
+                            open DOUBLE,
+                            high DOUBLE,
+                            low DOUBLE,
+                            close DOUBLE,
+                            volume DOUBLE,
+                            PRIMARY KEY (ticker, date)
+                        )
+                    """)
+            except Exception as e:
+                logger.warning(f"DuckDB init warning: {e}")
 
     def get_latest_date(self, ticker: str) -> Optional[datetime.date]:
-        with self._get_connection() as con:
-            res = con.execute("SELECT max_date FROM metadata WHERE ticker = ?", [ticker]).fetchone()
-            if res and res[0]:
-                return pd.to_datetime(res[0]).date()
+        if ticker in _MEM_CACHE and not _MEM_CACHE[ticker].empty:
+            return _MEM_CACHE[ticker].index.max().date()
+
+        with _DB_LOCK:
+            try:
+                with duckdb.connect(str(self.db_path)) as con:
+                    res = con.execute("SELECT max_date FROM metadata WHERE ticker = ?", [ticker]).fetchone()
+                    if res and res[0]:
+                        return pd.to_datetime(res[0]).date()
+            except Exception as e:
+                logger.warning(f"Error querying latest date for {ticker}: {e}")
         return None
 
     def load_ticker(self, ticker: str) -> pd.DataFrame:
-        with self._get_connection() as con:
-            df = con.execute("""
-                SELECT date, open, high, low, close, volume
-                FROM ohlcv
-                WHERE ticker = ?
-                ORDER BY date ASC
-            """, [ticker]).fetchdf()
+        if ticker in _MEM_CACHE and not _MEM_CACHE[ticker].empty:
+            return _MEM_CACHE[ticker].copy()
+
+        with _DB_LOCK:
+            try:
+                with duckdb.connect(str(self.db_path)) as con:
+                    df = con.execute("""
+                        SELECT date, open, high, low, close, volume
+                        FROM ohlcv
+                        WHERE ticker = ?
+                        ORDER BY date ASC
+                    """, [ticker]).fetchdf()
+            except Exception as e:
+                logger.warning(f"Error loading ticker {ticker} from DuckDB: {e}")
+                df = pd.DataFrame()
 
         if df.empty:
             return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
@@ -75,6 +94,7 @@ class CacheManager:
         df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None)
         df.set_index("date", inplace=True)
         df.rename(columns={"open": "Open", "high": "High", "low": "Low", "close": "Close", "volume": "Volume"}, inplace=True)
+        _MEM_CACHE[ticker] = df.copy()
         return df
 
     def save_ticker(self, ticker: str, df: pd.DataFrame, status: str = "ok") -> None:
@@ -85,6 +105,8 @@ class CacheManager:
         if not isinstance(clean.index, pd.DatetimeIndex):
             clean.index = pd.to_datetime(clean.index)
         clean.index = clean.index.tz_localize(None)
+
+        _MEM_CACHE[ticker] = clean.copy()
 
         records = []
         for dt, row in clean.iterrows():
@@ -98,21 +120,25 @@ class CacheManager:
 
         recs_df = pd.DataFrame(records, columns=["ticker", "date", "open", "high", "low", "close", "volume"])
 
-        with self._get_connection() as con:
-            con.register("new_records", recs_df)
-            con.execute("""
-                INSERT OR REPLACE INTO ohlcv (ticker, date, open, high, low, close, volume)
-                SELECT ticker, date, open, high, low, close, volume FROM new_records
-            """)
+        with _DB_LOCK:
+            try:
+                with duckdb.connect(str(self.db_path)) as con:
+                    con.register("new_records", recs_df)
+                    con.execute("""
+                        INSERT OR REPLACE INTO ohlcv (ticker, date, open, high, low, close, volume)
+                        SELECT ticker, date, open, high, low, close, volume FROM new_records
+                    """)
 
-            min_d = recs_df["date"].min()
-            max_d = recs_df["date"].max()
-            total_count = con.execute("SELECT COUNT(*) FROM ohlcv WHERE ticker = ?", [ticker]).fetchone()[0]
+                    min_d = recs_df["date"].min()
+                    max_d = recs_df["date"].max()
+                    total_count = con.execute("SELECT COUNT(*) FROM ohlcv WHERE ticker = ?", [ticker]).fetchone()[0]
 
-            con.execute("""
-                INSERT OR REPLACE INTO metadata (ticker, last_updated, row_count, min_date, max_date, status)
-                VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
-            """, [ticker, total_count, min_d, max_d, status])
+                    con.execute("""
+                        INSERT OR REPLACE INTO metadata (ticker, last_updated, row_count, min_date, max_date, status)
+                        VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
+                    """, [ticker, total_count, min_d, max_d, status])
+            except Exception as e:
+                logger.warning(f"Error saving ticker {ticker} to DuckDB: {e}")
 
 
 def _load_fallback(ticker: str) -> pd.DataFrame:

@@ -307,7 +307,10 @@ def run_scanner(
         f.write(f"- **Benchmark:** `{bench_symbol}` (Close: {bench_c:,.2f}, 200d SMA: {bench_sma:,.2f}) -> Regime: **{'OK' if regime_ok else 'BLOCKED'}**\n")
         f.write(f"- **Ranked ETFs:** {len(ranked_df[ranked_df['rank'].notna()])} / {len(universe_df)}\n\n")
         f.write("## Rankings & Qualification\n\n")
-        f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
+        try:
+            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
+        except Exception:
+            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_string(index=False))
         f.write("\n\n## Action Sheet\n\n")
         f.write(f"- **BUY Candidates:** {', '.join(buying_tickers) if buying_tickers else 'None'}\n")
         f.write(f"- **SELL Orders:** {', '.join([s['ticker'] for s in sell_orders]) if sell_orders else 'None'}\n")

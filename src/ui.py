@@ -70,6 +70,8 @@ def api_scan() -> Dict[str, Any]:
             "sell_orders": res.get("sell_orders", [])
         }
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -137,6 +139,8 @@ def api_backtest() -> Dict[str, Any]:
             "trades": trades_recs.to_dict(orient="records") if not trades_recs.empty else []
         }
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -147,6 +151,8 @@ def api_sweeps() -> Dict[str, Any]:
         df_sweeps = run_all_sweeps()
         return {"results": df_sweeps.to_dict(orient="records")}
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 
