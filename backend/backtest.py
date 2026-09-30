@@ -34,6 +34,8 @@ class Trade:
     entry_price: float
     exit_date: pd.Timestamp
     exit_price: float
+    initial_stop: float
+    risk_to_reward: float
     units: float
     exit_reason: str
     holding_days: int
@@ -42,6 +44,16 @@ class Trade:
     total_costs: float
     asset_class: str
     theme: str
+
+
+def _calculate_risk_to_reward(entry_price: float, exit_price: float, initial_stop: float) -> float:
+    """Returns the realized, signed R-multiple using the original stop distance as 1R."""
+    risk_per_unit = float(entry_price) - float(initial_stop)
+    if not math.isfinite(risk_per_unit) or risk_per_unit <= 0:
+        return 0.0
+
+    r_multiple = (float(exit_price) - float(entry_price)) / risk_per_unit
+    return float(r_multiple) if math.isfinite(r_multiple) else 0.0
 
 
 class BacktestEngine:
@@ -154,6 +166,11 @@ class BacktestEngine:
                 holding_days = (current_date - pos.entry_date).days
                 gross_ret = (fill_price / pos.entry_price) - 1.0
                 net_ret = (net_proceeds / (pos.entry_price * pos.units)) - 1.0
+                risk_to_reward = _calculate_risk_to_reward(
+                    entry_price=pos.entry_price,
+                    exit_price=fill_price,
+                    initial_stop=pos.initial_stop
+                )
 
                 closed_trades.append(Trade(
                     ticker=t,
@@ -161,6 +178,8 @@ class BacktestEngine:
                     entry_price=pos.entry_price,
                     exit_date=current_date,
                     exit_price=fill_price,
+                    initial_stop=pos.initial_stop,
+                    risk_to_reward=risk_to_reward,
                     units=pos.units,
                     exit_reason=ord_info["reason"],
                     holding_days=holding_days,
@@ -402,6 +421,8 @@ class BacktestEngine:
                 "entry_price": tr.entry_price,
                 "exit_date": tr.exit_date,
                 "exit_price": tr.exit_price,
+                "initial_stop": tr.initial_stop,
+                "risk_to_reward": tr.risk_to_reward,
                 "units": tr.units,
                 "exit_reason": tr.exit_reason,
                 "holding_days": tr.holding_days,

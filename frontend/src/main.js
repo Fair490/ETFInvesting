@@ -28,6 +28,15 @@ let savedLogsList = [];
 let selectedLogIds = new Set();
 let logCurvesCache = {};
 
+// Trade audit state is kept independently for the baseline and custom run tables.
+const tradeLogState = {
+  backtest: { trades: [], filter: 'all', query: '' },
+  custom: { trades: [], filter: 'all', query: '' },
+};
+let lastCustomResult = null;
+let customRestoreAttempted = false;
+let customRestoreInProgress = false;
+
 // Color Palette for Multi-Run Comparison
 const PALETTE = [
   '#10b981', // Emerald
@@ -64,6 +73,35 @@ function fmtPct(val, decimals = 1, fallback = '—') {
 function fmtCurrency(val, fallback = '—') {
   if (val === null || val === undefined || isNaN(Number(val))) return fallback;
   return '₹' + Number(val).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+}
+
+function finiteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function fmtPrice(value) {
+  const number = finiteNumber(value);
+  return number === null
+    ? '—'
+    : `₹${number.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]);
+}
+
+function fmtSignedPct(value, decimals = 2) {
+  const number = finiteNumber(value);
+  if (number === null) return '—';
+  return `${number > 0 ? '+' : ''}${(number * 100).toFixed(decimals)}%`;
 }
 
 // Health check
@@ -306,7 +344,7 @@ async function loadBacktest(force = false) {
 
   const btn = document.getElementById('btnRunBacktest');
   const cardsContainer = document.getElementById('btMetricCards');
-  const tbody = document.getElementById('tradesTableBody');
+  const tbody = document.getElementById('backtestTradeTableBody');
 
   if (btn) {
     btn.disabled = true;
@@ -366,7 +404,7 @@ async function loadBacktest(force = false) {
     }
 
     renderEquityChart(data.equity_curve || []);
-    renderTradesTable('tradesTableBody', data.trades || []);
+    setTradeLogTrades('backtest', data.trades || []);
   } catch (err) {
     console.error('Backtest execution error:', err);
     if (cardsContainer) {
@@ -379,7 +417,7 @@ async function loadBacktest(force = false) {
       `;
     }
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="6" class="text-center py-6 text-rose-400 text-xs">Error: ${err.message}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" class="text-center py-6 text-rose-400 text-xs">Error: ${escapeHtml(err.message)}</td></tr>`;
     }
   } finally {
     isBacktesting = false;
@@ -462,34 +500,222 @@ function renderEquityChart(curve) {
   }
 }
 
-function renderTradesTable(tbodyId, trades) {
-  const tbody = document.getElementById(tbodyId);
+function getTradeReturn(trade) {
+  return finiteNumber(trade?.net_return) ?? finiteNumber(trade?.gross_return);
+}
+
+function getExitReasonCategory(reason) {
+  const value = String(reason ?? '').toLowerCase();
+  if (value.includes('weekly_trend_break')) return 'weekly_trend_break';
+  if (value.includes('trailing_stop')) return 'trailing_stop';
+  if (value.includes('hard_stop') || value.includes('initial_stop') || value.includes('stop_hit')) return 'hard_stop';
+  if (value.includes('rank_exit') || value.includes('ineligible') || value.includes('missing')) return 'rank_exit';
+  return value.trim() || 'unclassified';
+}
+
+function getTradeRMultiple(trade) {
+  const initialStop = finiteNumber(trade?.initial_stop);
+  const entryPrice = finiteNumber(trade?.entry_price);
+  if (initialStop === null || entryPrice === null || initialStop <= 0 || initialStop >= entryPrice) return null;
+
+  const loggedValue = finiteNumber(trade?.risk_to_reward);
+  if (loggedValue !== null) return loggedValue;
+
+  const exitPrice = finiteNumber(trade?.exit_price);
+  return exitPrice === null ? null : (exitPrice - entryPrice) / (entryPrice - initialStop);
+}
+
+function getChronologicalTrades(trades) {
+  return (Array.isArray(trades) ? trades : [])
+    .map((trade, sourceIndex) => ({ trade: trade || {}, sourceIndex }))
+    .sort((a, b) => {
+      const byEntry = String(a.trade.entry_date || '').localeCompare(String(b.trade.entry_date || ''));
+      if (byEntry !== 0) return byEntry;
+      const byExit = String(a.trade.exit_date || '').localeCompare(String(b.trade.exit_date || ''));
+      if (byExit !== 0) return byExit;
+      const byTicker = String(a.trade.ticker || '').localeCompare(String(b.trade.ticker || ''));
+      return byTicker || a.sourceIndex - b.sourceIndex;
+    })
+    .map(({ trade }, index) => ({ trade, chronologicalIndex: index + 1 }));
+}
+
+function getFilteredTradeEntries(prefix) {
+  const state = tradeLogState[prefix];
+  if (!state) return [];
+
+  const query = String(state.query || '').trim().toLowerCase();
+  return getChronologicalTrades(state.trades).filter(({ trade }) => {
+    const result = getTradeReturn(trade);
+    if (state.filter === 'wins' && !(result !== null && result > 0)) return false;
+    if (state.filter === 'losses' && !(result !== null && result <= 0)) return false;
+    if (!query) return true;
+
+    const searchText = [
+      trade.ticker,
+      trade.theme,
+      trade.exit_reason,
+      getExitReasonCategory(trade.exit_reason),
+    ].join(' ').toLowerCase();
+    return searchText.includes(query);
+  });
+}
+
+function renderTradeSummary(prefix, entries) {
+  const summary = document.getElementById(`${prefix}TradeSummary`);
+  if (!summary) return;
+
+  const results = entries.map(({ trade }) => getTradeReturn(trade)).filter(value => value !== null);
+  const wins = results.filter(value => value > 0);
+  const losses = results.filter(value => value <= 0);
+  const average = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const avgWin = average(wins);
+  const avgLoss = average(losses);
+  const rMultiples = entries.map(({ trade }) => getTradeRMultiple(trade)).filter(value => value !== null);
+  const avgR = average(rMultiples);
+  const winRate = results.length ? wins.length / results.length : null;
+  const payoffRatio = avgWin === null || avgLoss === null
+    ? (avgWin !== null && avgWin > 0 ? Infinity : null)
+    : (avgLoss === 0 ? (avgWin > 0 ? Infinity : null) : avgWin / Math.abs(avgLoss));
+
+  const metrics = [
+    ['Total Trades', String(entries.length), 'text-white'],
+    ['Win Rate', winRate === null ? '—' : fmtPct(winRate, 1), 'text-emerald-400'],
+    ['Avg Win', fmtSignedPct(avgWin), 'text-emerald-400'],
+    ['Avg Loss', fmtSignedPct(avgLoss), 'text-rose-400'],
+    ['Avg R:R', avgR === null ? '—' : `${avgR > 0 ? '+' : ''}${avgR.toFixed(2)}R`, avgR === null ? 'text-gray-500' : (avgR >= 0 ? 'text-cyan-400' : 'text-rose-400')],
+    ['Payoff Ratio', payoffRatio === Infinity ? '∞' : fmtNum(payoffRatio, 2), 'text-amber-400'],
+  ];
+
+  summary.innerHTML = metrics.map(([label, value, tone]) => `
+    <div class="bg-dark-900/80 border border-gray-800 rounded-lg px-3 py-2.5">
+      <div class="text-[9px] text-gray-500 uppercase tracking-wider font-semibold">${label}</div>
+      <div class="text-sm sm:text-base font-bold font-mono ${tone} mt-0.5">${escapeHtml(value)}</div>
+    </div>
+  `).join('');
+}
+
+function renderExitReasonBadge(reason) {
+  const category = getExitReasonCategory(reason);
+  const styles = {
+    rank_exit: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
+    hard_stop: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+    trailing_stop: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+    weekly_trend_break: 'bg-blue-500/10 text-blue-300 border-blue-500/30',
+  };
+  const tone = styles[category] || 'bg-gray-700/50 text-gray-300 border-gray-600';
+  const rawLabel = ['rank_exit', 'hard_stop', 'trailing_stop', 'weekly_trend_break'].includes(category)
+    ? category
+    : String(reason || 'unclassified');
+  return `<span class="inline-flex whitespace-nowrap px-2 py-1 rounded-md border text-[10px] font-bold ${tone}" title="${escapeHtml(reason || 'Unclassified exit trigger')}">${escapeHtml(rawLabel)}</span>`;
+}
+
+function renderTradeLog(prefix) {
+  const tbody = document.getElementById(`${prefix}TradeTableBody`);
+  const count = document.getElementById(`${prefix}TradeCount`);
+  const allEntries = getChronologicalTrades(tradeLogState[prefix]?.trades || []);
+  const visibleEntries = getFilteredTradeEntries(prefix);
+  const filterButtons = document.querySelectorAll(`#${prefix}TradeLog .trade-filter-btn`);
+
+  filterButtons.forEach(button => {
+    const filter = button.getAttribute('data-trade-filter');
+    const active = filter === tradeLogState[prefix].filter;
+    const activeTone = filter === 'losses' ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white';
+    button.className = `trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition ${active ? activeTone : 'text-gray-400 hover:text-white'}`;
+    button.setAttribute('aria-pressed', String(active));
+  });
+
+  if (count) {
+    count.textContent = `Showing ${visibleEntries.length} of ${allEntries.length} closed trade${allEntries.length === 1 ? '' : 's'}`;
+  }
+  renderTradeSummary(prefix, visibleEntries);
   if (!tbody) return;
 
-  if (!trades || trades.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-6 text-gray-500">No closed trades generated in backtest period.</td></tr>';
+  if (allEntries.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-gray-500">No closed trades are available for this run.</td></tr>';
+    return;
+  }
+  if (visibleEntries.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-gray-500">No trades match the selected filter or search.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = trades.slice(-30).reverse().map(tr => {
-    const netRet = Number(tr.net_return || 0);
-    const isWin = netRet >= 0;
-    const entryP = Number(tr.entry_price || 0);
-    const exitP = Number(tr.exit_price || 0);
+  tbody.innerHTML = visibleEntries.map(({ trade, chronologicalIndex }) => {
+    const result = getTradeReturn(trade);
+    const resultTone = result === null ? 'text-gray-400' : (result > 0 ? 'text-emerald-400' : (result < 0 ? 'text-rose-400' : 'text-gray-300'));
+    const signedResult = result === null ? '—' : `${result > 0 ? '+' : ''}${(result * 100).toFixed(2)}%`;
+    const days = finiteNumber(trade.holding_days);
+    const rMultiple = getTradeRMultiple(trade);
+    const rLabel = rMultiple === null
+      ? '—'
+      : `1 : ${Math.abs(rMultiple).toFixed(2)} <span class="block text-[10px] ${rMultiple >= 0 ? 'text-cyan-300' : 'text-rose-300'}">(${rMultiple > 0 ? '+' : ''}${rMultiple.toFixed(2)}R)</span>`;
+    const theme = trade.theme || 'general';
 
     return `
       <tr class="hover:bg-dark-700/50 transition">
-        <td class="py-2.5 px-3 font-bold text-white">${tr.ticker}</td>
-        <td class="py-2.5 px-3 text-gray-400">${tr.entry_date} <span class="text-gray-500">@ ₹${entryP.toFixed(2)}</span></td>
-        <td class="py-2.5 px-3 text-gray-400">${tr.exit_date} <span class="text-gray-500">@ ₹${exitP.toFixed(2)}</span></td>
-        <td class="py-2.5 px-3 text-right text-gray-300">${tr.holding_days || 0}d</td>
-        <td class="py-2.5 px-3 text-right font-bold ${isWin ? 'text-emerald-400' : 'text-rose-400'}">
-          ${isWin ? '+' : ''}${(netRet * 100).toFixed(2)}%
+        <td class="py-3 px-3 text-center text-gray-500">${chronologicalIndex}</td>
+        <td class="py-3 px-3">
+          <div class="font-bold text-white">${escapeHtml(trade.ticker || '—')}</div>
+          <span class="inline-flex mt-1 px-1.5 py-0.5 rounded bg-dark-700 text-[10px] text-gray-400 border border-gray-700">${escapeHtml(theme)}</span>
         </td>
-        <td class="py-2.5 px-3 text-gray-400 text-xs">${tr.exit_reason || '—'}</td>
+        <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.entry_date || '—')}</td>
+        <td class="py-3 px-3 text-right text-gray-200 whitespace-nowrap">${fmtPrice(trade.entry_price)}</td>
+        <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.exit_date || '—')}</td>
+        <td class="py-3 px-3 text-right text-gray-200 whitespace-nowrap">${fmtPrice(trade.exit_price)}</td>
+        <td class="py-3 px-3 text-right text-gray-300">${days === null ? '—' : `${days}d`}</td>
+        <td class="py-3 px-3 text-right font-bold ${resultTone}">${signedResult}</td>
+        <td class="py-3 px-3 text-right text-amber-300 whitespace-nowrap">${fmtPrice(trade.initial_stop)}</td>
+        <td class="py-3 px-3 text-right font-mono text-white whitespace-nowrap">${rLabel}</td>
+        <td class="py-3 px-3">${renderExitReasonBadge(trade.exit_reason)}</td>
       </tr>
     `;
   }).join('');
+}
+
+function setTradeLogTrades(prefix, trades) {
+  if (!tradeLogState[prefix]) return;
+  tradeLogState[prefix].trades = Array.isArray(trades) ? trades : [];
+  renderTradeLog(prefix);
+}
+
+function csvCell(value) {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+function exportTradeLogs(prefix) {
+  const entries = getFilteredTradeEntries(prefix);
+  const rows = [[
+    '#', 'ETF Ticker', 'Theme', 'Entry Date', 'Entry Fill Price', 'Exit Date', 'Exit Fill Price',
+    'Days into Trade', 'Profit / Loss % (Net)', 'Initial Stop Price', 'Realized R-Multiple', 'Exit Trigger Reason'
+  ]];
+
+  entries.forEach(({ trade, chronologicalIndex }) => {
+    const result = getTradeReturn(trade);
+    const rMultiple = getTradeRMultiple(trade);
+    rows.push([
+      chronologicalIndex,
+      trade.ticker || '',
+      trade.theme || '',
+      trade.entry_date || '',
+      finiteNumber(trade.entry_price)?.toFixed(2) ?? '',
+      trade.exit_date || '',
+      finiteNumber(trade.exit_price)?.toFixed(2) ?? '',
+      finiteNumber(trade.holding_days) ?? '',
+      result === null ? '' : (result * 100).toFixed(4),
+      finiteNumber(trade.initial_stop)?.toFixed(2) ?? '',
+      rMultiple === null ? '' : rMultiple.toFixed(4),
+      getExitReasonCategory(trade.exit_reason),
+    ]);
+  });
+
+  const csv = `\uFEFF${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${prefix === 'backtest' ? 'backtest' : 'custom-strategy'}-trade-logs.csv`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 // ==========================================
@@ -574,6 +800,95 @@ function applyPresetWeights(presetKey) {
   updateWeightSlidersUI();
 }
 
+function renderCustomSimulationResults(data, source = 'run') {
+  const result = data || {};
+  const runName = result.name || 'Custom Strategy';
+  const metrics = result.metrics || {};
+  const tradeMetrics = metrics.trade_metrics || {};
+  const trades = Array.isArray(result.trades) ? result.trades : [];
+  const totalTrades = tradeMetrics.total_trades ?? tradeMetrics.n_trades ?? trades.length;
+  const metricCards = document.getElementById('customMetricCards');
+  const status = document.getElementById('customResultStatus');
+  const savedName = document.getElementById('customSavedName');
+  const resultsSection = document.getElementById('customResultsSection');
+
+  lastCustomResult = result;
+  customRestoreAttempted = true;
+  if (resultsSection) resultsSection.classList.remove('hidden');
+  if (status) {
+    status.textContent = source === 'saved'
+      ? 'Loaded the latest saved custom simulation. Results and trade history are shown below.'
+      : 'Custom simulation complete. Full performance results and trade history are shown below.';
+  }
+  if (savedName) {
+    savedName.textContent = `${runName}${result.run_id ? ` (ID: ${result.run_id})` : ''}`;
+  }
+
+  const cagr = finiteNumber(metrics.cagr);
+  const cards = [
+    ['CAGR', fmtPct(metrics.cagr, 2), cagr === null ? 'text-gray-500' : (cagr >= 0 ? 'text-emerald-400' : 'text-rose-400'), `Total Return ${fmtPct(metrics.total_return, 1)}`],
+    ['Max DD', fmtPct(metrics.max_drawdown, 2), 'text-rose-400', `Avg DD ${fmtPct(metrics.avg_drawdown, 2)}`],
+    ['Sharpe', fmtNum(metrics.sharpe, 2), 'text-white', 'Annualized risk-adjusted return'],
+    ['Calmar', fmtNum(metrics.calmar, 2), 'text-cyan-400', 'CAGR / maximum drawdown'],
+    ['Win Rate', fmtPct(tradeMetrics.hit_rate ?? tradeMetrics.win_rate, 1), 'text-emerald-400', 'Closed-trade hit rate'],
+    ['Profit Factor', fmtNum(tradeMetrics.profit_factor, 2), 'text-amber-400', 'Gross wins / gross losses'],
+    ['Total Trades', String(totalTrades), 'text-white', 'All closed trades'],
+  ];
+
+  if (metricCards) {
+    metricCards.innerHTML = cards.map(([label, value, tone, caption]) => `
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow-lg shadow-black/10">
+        <div class="text-[10px] text-gray-400 uppercase font-bold tracking-wider">${escapeHtml(label)}</div>
+        <div class="text-xl lg:text-2xl font-bold ${tone} mt-1">${escapeHtml(value)}</div>
+        <div class="text-[10px] text-gray-500 mt-1">${escapeHtml(caption)}</div>
+      </div>
+    `).join('');
+  }
+
+  const chartTitle = document.getElementById('customChartTitle');
+  if (chartTitle) chartTitle.textContent = `${runName} vs Benchmark Equity Curve`;
+  renderCustomEquityChart(runName, result.equity_curve || []);
+
+  tradeLogState.custom.filter = 'all';
+  tradeLogState.custom.query = '';
+  const search = document.getElementById('customTradeSearch');
+  if (search) search.value = '';
+  setTradeLogTrades('custom', trades);
+  renderIcons();
+}
+
+async function loadLatestCustomResult() {
+  if (lastCustomResult || customRestoreAttempted || customRestoreInProgress) return;
+  customRestoreInProgress = true;
+  const status = document.getElementById('customResultStatus');
+  if (status) status.textContent = 'Checking saved logs for the latest custom simulation…';
+
+  try {
+    const listResponse = await fetch('/api/logs');
+    if (!listResponse.ok) throw new Error(`HTTP ${listResponse.status}`);
+    const logList = await listResponse.json();
+    const latestRun = (logList.runs || []).find(run => run.run_id && run.run_id !== 'baseline_v1_run');
+
+    if (!latestRun) {
+      customRestoreAttempted = true;
+      if (status) status.textContent = 'No previous custom run found. Run a simulation to populate these results.';
+      return;
+    }
+
+    const detailResponse = await fetch(`/api/logs/${encodeURIComponent(latestRun.run_id)}`);
+    if (!detailResponse.ok) throw new Error(`HTTP ${detailResponse.status}`);
+    const details = await detailResponse.json();
+    // A fresh simulation may have completed while this saved run was loading.
+    if (!lastCustomResult) renderCustomSimulationResults(details, 'saved');
+  } catch (err) {
+    console.warn('Could not restore the latest custom strategy run:', err);
+    if (status) status.textContent = 'No saved custom result loaded. Start the backend or run a new simulation to display results.';
+    customRestoreAttempted = false;
+  } finally {
+    customRestoreInProgress = false;
+  }
+}
+
 async function runCustomBacktest() {
   if (isCustomBacktesting) return;
   isCustomBacktesting = true;
@@ -633,46 +948,9 @@ async function runCustomBacktest() {
     }
 
     const data = await res.json();
-    const m = data.metrics || {};
-    const tm = m.trade_metrics || {};
-    const nTrades = tm.total_trades ?? tm.n_trades ?? 0;
-    const pf = tm.profit_factor ?? tm.payoff_ratio ?? null;
-
-    // Display results section
-    const resSec = document.getElementById('customResultsSection');
-    if (resSec) resSec.classList.remove('hidden');
-
-    const savedNameElem = document.getElementById('customSavedName');
-    if (savedNameElem) savedNameElem.textContent = `${data.name} (ID: ${data.run_id})`;
-
-    const cardsContainer = document.getElementById('customMetricCards');
-    if (cardsContainer) {
-      cardsContainer.innerHTML = `
-        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
-          <div class="text-[11px] text-gray-400 uppercase font-semibold">Custom CAGR</div>
-          <div class="text-xl font-bold text-cyan-400 mt-0.5">${fmtPct(m.cagr, 2)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Total Return: ${fmtPct(m.total_return, 1)}</div>
-        </div>
-        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
-          <div class="text-[11px] text-gray-400 uppercase font-semibold">Max Drawdown</div>
-          <div class="text-xl font-bold text-rose-400 mt-0.5">${fmtPct(m.max_drawdown, 2)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Avg Drawdown: ${fmtPct(m.avg_drawdown, 2)}</div>
-        </div>
-        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
-          <div class="text-[11px] text-gray-400 uppercase font-semibold">Sharpe Ratio</div>
-          <div class="text-xl font-bold text-white mt-0.5">${fmtNum(m.sharpe, 2)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Calmar: ${fmtNum(m.calmar, 2)} • Sortino: ${fmtNum(m.sortino, 2)}</div>
-        </div>
-        <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
-          <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate / Trades</div>
-          <div class="text-xl font-bold text-emerald-400 mt-0.5">${fmtPct(tm.hit_rate ?? tm.win_rate, 1)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">${nTrades} Trades • PF: ${fmtNum(pf, 2)}</div>
-        </div>
-      `;
-    }
-
-    renderCustomEquityChart(data.name, data.equity_curve || []);
-    renderTradesTable('customTradesTableBody', data.trades || []);
+    renderCustomSimulationResults(data, 'run');
+    const resultsSection = document.getElementById('customResultsSection');
+    if (resultsSection) resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     // Refresh compare logs in background
     loadCompareLogs();
@@ -1328,6 +1606,9 @@ function switchView(target) {
   if (target === 'backtest' && !equityChartInstance) {
     loadBacktest(false);
   }
+  if (target === 'weightage') {
+    loadLatestCustomResult();
+  }
   if (target === 'compareLogs') {
     loadCompareLogs();
   }
@@ -1393,6 +1674,25 @@ function initApp() {
   document.getElementById('btnRunCustomBacktest')?.addEventListener('click', (e) => {
     e.preventDefault();
     runCustomBacktest();
+  });
+
+  // Trade log filtering, instant search, and one-click CSV exports.
+  ['backtest', 'custom'].forEach(prefix => {
+    const root = document.getElementById(`${prefix}TradeLog`);
+    root?.querySelectorAll('.trade-filter-btn').forEach(button => {
+      button.addEventListener('click', () => {
+        tradeLogState[prefix].filter = button.getAttribute('data-trade-filter') || 'all';
+        renderTradeLog(prefix);
+      });
+    });
+
+    document.getElementById(`${prefix}TradeSearch`)?.addEventListener('input', event => {
+      tradeLogState[prefix].query = event.target.value || '';
+      renderTradeLog(prefix);
+    });
+
+    document.getElementById(`${prefix}ExportTradesCsv`)?.addEventListener('click', () => exportTradeLogs(prefix));
+    renderTradeLog(prefix);
   });
 
   // Compare Logs Actions

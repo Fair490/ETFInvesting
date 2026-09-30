@@ -121,6 +121,7 @@ def test_acceptance_3_no_same_bar_fill():
     trades_df = res["trades_df"]
 
     if not trades_df.empty:
+        assert {"initial_stop", "risk_to_reward"}.issubset(trades_df.columns)
         for _, trade in trades_df.iterrows():
             assert trade["exit_date"] > trade["entry_date"]
 
