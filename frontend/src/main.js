@@ -154,9 +154,9 @@ async function loadScannerData() {
 
     if (elReg) {
       if (data.regime_ok) {
-        elReg.innerHTML = '<span class="text-emerald-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block mr-1"></span>OK (Uptrend)</span>';
+        elReg.innerHTML = '<span class="text-emerald-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block mr-1"></span>OK (Above SMA200)</span>';
       } else {
-        elReg.innerHTML = '<span class="text-rose-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400 inline-block mr-1"></span>BLOCKED (Downtrend)</span>';
+        elReg.innerHTML = '<span class="text-rose-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400 inline-block mr-1"></span>BLOCKED / UNAVAILABLE</span>';
       }
     }
 
@@ -168,7 +168,7 @@ async function loadScannerData() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="10" class="text-center py-8 text-rose-400">
+          <td colspan="11" class="text-center py-8 text-rose-400">
             Failed to fetch scan results: ${err.message}.<br>
             Please ensure Python backend is running on port 8000.
           </td>
@@ -193,7 +193,7 @@ function renderActionSheet(data) {
   if (buys.length === 0 && sells.length === 0) {
     container.innerHTML = `
       <div class="col-span-full p-4 bg-dark-900 border border-gray-800 rounded-xl text-center text-xs text-gray-400">
-        No immediate execution orders triggered for the next open session. Portfolio remains in equilibrium.
+        No immediate execution orders triggered. Idle cash remains in the reserve proxy, accruing at ${((data.cash_annual_rate ?? 0.05) * 100).toFixed(1)}% annualized.
       </div>
     `;
     return;
@@ -272,7 +272,7 @@ function renderRankingsTable() {
   });
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-gray-500">No ETFs match the selected filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-gray-500">No ETFs match the selected filter.</td></tr>`;
     return;
   }
 
@@ -294,6 +294,14 @@ function renderRankingsTable() {
     const r3 = Number(row.R_3m || 0);
     const r6 = Number(row.R_6m || 0);
     const r12 = Number(row.R_12m || 0);
+    const filterCodes = [
+      row.above_sma50,
+      row.sma50_above_sma200,
+      row.near_52w_high,
+      row.positive_6m_return
+    ].map(Boolean).map(passed => passed ? 'Y' : 'N').join('');
+    const adtv = Number(row.adtv_63);
+    const adtvCr = row.adtv_63 !== null && Number.isFinite(adtv) ? (adtv / 1e7).toFixed(2) : '—';
 
     return `
       <tr class="hover:bg-dark-700/50 transition cursor-pointer ${isTop6 ? 'bg-emerald-950/10' : ''}" onclick="window.openEtfChart('${row.ticker}')">
@@ -303,18 +311,19 @@ function renderRankingsTable() {
             <span>${row.ticker}</span>
             <i data-lucide="external-link" class="w-3 h-3 text-gray-500 hover:text-emerald-400"></i>
           </div>
-          <div class="text-[10px] text-gray-500">${row.asset_class || '—'}</div>
-        </td>
-        <td class="py-2.5 px-3">
-          <span class="px-2 py-0.5 rounded bg-dark-700 text-gray-300 text-[10px] font-medium border border-gray-700">${row.theme || 'general'}</span>
+          <div class="text-[10px] text-gray-500">${row.theme || 'general'} • ${row.asset_class || '—'}</div>
         </td>
         <td class="py-2.5 px-3 text-right font-mono ${r1 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_1m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono ${r3 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_3m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono ${r6 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_6m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono ${r12 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_12m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono text-gray-300">${fmtPct(row.vol_6m, 1)}</td>
-        <td class="py-2.5 px-3 text-right font-bold font-mono ${Number(row.composite_score || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
-          ${fmtNum(row.composite_score, 2)}
+        <td class="py-2.5 px-3 text-right font-bold font-mono ${Number(row.score || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
+          ${fmtNum(row.score, 2)}
+        </td>
+        <td class="py-2.5 px-3 text-right font-mono text-gray-300">${adtvCr}</td>
+        <td class="py-2.5 px-3 text-center font-mono ${filterCodes.includes('N') ? 'text-amber-300' : 'text-emerald-300'}" title="Close > SMA50 / SMA50 > SMA200 / Within 25% of high / Positive 6M">
+          ${filterCodes}
         </td>
         <td class="py-2.5 px-3 text-center">
           ${isCashParking
@@ -727,8 +736,7 @@ function updateWeightSlidersUI() {
   const w6 = parseInt(document.getElementById('sliderW6')?.value || 30, 10);
   const w12 = parseInt(document.getElementById('sliderW12')?.value || 20, 10);
 
-  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10);
-  const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10);
+  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 10, 10);
   const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
 
   if (document.getElementById('labelW1')) document.getElementById('labelW1').textContent = `${w1}%`;
@@ -737,7 +745,6 @@ function updateWeightSlidersUI() {
   if (document.getElementById('labelW12')) document.getElementById('labelW12').textContent = `${w12}%`;
 
   if (document.getElementById('labelHardStop')) document.getElementById('labelHardStop').textContent = `${hardStop}%`;
-  if (document.getElementById('labelTrailStop')) document.getElementById('labelTrailStop').textContent = `${trailStop}%`;
   if (document.getElementById('labelExitRank')) document.getElementById('labelExitRank').textContent = `Top ${exitRank}`;
 
   const sum = w1 + w3 + w6 + w12;
@@ -867,7 +874,7 @@ async function loadLatestCustomResult() {
     const listResponse = await fetch('/api/logs');
     if (!listResponse.ok) throw new Error(`HTTP ${listResponse.status}`);
     const logList = await listResponse.json();
-    const latestRun = (logList.runs || []).find(run => run.run_id && run.run_id !== 'baseline_v1_run');
+    const latestRun = (logList.runs || []).find(run => run.run_id && !run.run_id.startsWith('baseline_'));
 
     if (!latestRun) {
       customRestoreAttempted = true;
@@ -916,10 +923,10 @@ async function runCustomBacktest() {
     w12 = parseInt(document.getElementById('sliderW12').value, 10);
   }
 
-  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10) / 100.0;
-  const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10) / 100.0;
+  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 10, 10) / 100.0;
   const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
   const volAdj = Boolean(document.getElementById('checkVolAdj')?.checked);
+  const skipRecentDays = document.getElementById('checkLaggedMomentum')?.checked ? 5 : 0;
   const stratName = document.getElementById('customName')?.value.trim() || `Custom (${w1}/${w3}/${w6}/${w12})`;
 
   const payload = {
@@ -929,10 +936,9 @@ async function runCustomBacktest() {
     w6: w6 / 100.0,
     w12: w12 / 100.0,
     initial_stop_pct: hardStop,
-    trailing_stop_pct: trailStop,
     exit_rank: exitRank,
     volatility_adjust: volAdj,
-    skip_recent_days: 0
+    skip_recent_days: skipRecentDays
   };
 
   try {
@@ -1089,7 +1095,7 @@ function renderCompareLogsTable() {
       ? `${(w.m1 * 100).toFixed(0)} / ${(w.m3 * 100).toFixed(0)} / ${(w.m6 * 100).toFixed(0)} / ${(w.m12 * 100).toFixed(0)}`
       : '—';
 
-    const stopsStr = `${p.initial_stop || '15%'} / ${p.trailing_stop || '20%'} (R≤${p.exit_rank || 6})`;
+    const stopsStr = `${p.initial_stop || '10%'} / ${p.trailing_stop || 'SMA50 trail'} (R≤${p.exit_rank || 6})`;
     const color = PALETTE[idx % PALETTE.length];
 
     return `
@@ -1350,7 +1356,7 @@ function renderComparativeBarChart(selectedRuns) {
 }
 
 // ==========================================
-// 5. PARAMETER SWEEPS (E1–E15)
+// 5. PARAMETER SWEEPS
 // ==========================================
 async function loadSweeps(force = false) {
   if (isSweeping) return;
@@ -1457,10 +1463,10 @@ async function openEtfModal(ticker, timeframe = 'daily') {
   const subElem = document.getElementById('modalSubtitle');
   if (subElem) {
     const titles = {
-      daily: 'Daily Close, SMA 150, SMA 200 & 52-Week High (252 Days)',
-      weekly: 'Weekly Close, SMA 150, SMA 200 & 52-Week High (156 Weeks)',
-      monthly: 'Monthly Close, SMA 150, SMA 200 & 52-Week High (60 Months)',
-      yearly: 'Yearly Close, SMA 150, SMA 200 & 52-Week High (Historical)'
+      daily: 'Daily Close, SMA 50, SMA 200 & 52-Week High (252 Days)',
+      weekly: 'Weekly Close, SMA 50, SMA 200 & 52-Week High (156 Weeks)',
+      monthly: 'Monthly Close, SMA 50, SMA 200 & 52-Week High (60 Months)',
+      yearly: 'Yearly Close, SMA 50, SMA 200 & 52-Week High (Historical)'
     };
     subElem.textContent = titles[timeframe] || titles.daily;
   }
@@ -1473,12 +1479,12 @@ async function openEtfModal(ticker, timeframe = 'daily') {
     const data = await res.json();
 
     const lastClose = data.close ? data.close[data.close.length - 1] : null;
-    const lastSma150 = data.sma_150 ? data.sma_150[data.sma_150.length - 1] : null;
+    const lastSma50 = data.sma_50 ? data.sma_50[data.sma_50.length - 1] : null;
     const lastSma200 = data.sma_200 ? data.sma_200[data.sma_200.length - 1] : null;
     const lastHigh52 = data.high_52w ? data.high_52w[data.high_52w.length - 1] : null;
 
     document.getElementById('modalCloseVal').textContent = lastClose ? `₹${Number(lastClose).toFixed(2)}` : '—';
-    document.getElementById('modalSma150Val').textContent = lastSma150 ? `₹${Number(lastSma150).toFixed(2)}` : '—';
+    document.getElementById('modalSma50Val').textContent = lastSma50 ? `₹${Number(lastSma50).toFixed(2)}` : '—';
     document.getElementById('modalSma200Val').textContent = lastSma200 ? `₹${Number(lastSma200).toFixed(2)}` : '—';
     document.getElementById('modalHigh52Val').textContent = lastHigh52 ? `₹${Number(lastHigh52).toFixed(2)}` : '—';
 
@@ -1504,8 +1510,8 @@ async function openEtfModal(ticker, timeframe = 'daily') {
             tension: 0.1
           },
           {
-            label: 'SMA 150',
-            data: data.sma_150,
+            label: 'SMA 50',
+            data: data.sma_50,
             borderColor: '#10b981',
             borderWidth: 1.5,
             pointRadius: 0,
@@ -1656,8 +1662,12 @@ function initApp() {
   });
 
   // Custom Weightage Playground
-  ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderTrailStop', 'sliderExitRank'].forEach(id => {
+  ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderExitRank'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', updateWeightSlidersUI);
+  });
+
+  ['checkVolAdj', 'checkLaggedMomentum'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', updateWeightSlidersUI);
   });
 
   document.getElementById('btnAutoNormalize')?.addEventListener('click', (e) => {

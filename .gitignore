@@ -228,6 +228,7 @@ output/backtests/run_*.json
 !output/backtests/
 !output/backtests/.gitkeep
 !output/backtests/baseline_v1_run.json
+output/backtests/baseline_v2_run.json
 
 
 # Node / Frontend

@@ -1,5 +1,8 @@
 """
-Pydantic configuration models for strategy_v1.yaml.
+Pydantic configuration models for the ETF Momentum Strategy Trade Rules v2.
+
+The YAML retains its historical ``strategy_v1.yaml`` path for compatibility;
+its defaults now describe v2.
 """
 
 from pathlib import Path
@@ -14,7 +17,6 @@ def resolve_path(path: Union[str, Path]) -> Path:
     p = Path(path)
     if p.exists():
         return p
-    # Try relative to repo root (one level up from backend directory)
     candidate = Path(__file__).resolve().parent.parent / path
     if candidate.exists():
         return candidate
@@ -22,15 +24,14 @@ def resolve_path(path: Union[str, Path]) -> Path:
 
 
 class StrategyMeta(BaseModel):
-    name: str = "etf_momentum_v1"
+    name: str = "etf_momentum_v2"
 
 
 class DataConfig(BaseModel):
     start_date: str = "2015-01-01"
     benchmark: str = "^CRSLDX"
-    cash_mode: Literal["flat_rate", "ticker"] = "flat_rate"
-    cash_annual_rate: float = 0.06
-    cash_ticker: str = "LIQUIDBEES.NS"
+    cash_mode: Literal["flat_rate"] = "flat_rate"
+    cash_annual_rate: float = 0.05
 
 
 class UniverseConfig(BaseModel):
@@ -56,8 +57,8 @@ class RankingWeights(BaseModel):
 class RankingConfig(BaseModel):
     lookbacks_days: LookbacksDays = Field(default_factory=LookbacksDays)
     weights: RankingWeights = Field(default_factory=RankingWeights)
-    skip_recent_days: int = 0
-    volatility_adjust: bool = True
+    skip_recent_days: Literal[0, 5] = 0
+    volatility_adjust: bool = False
     vol_lookback_days: int = 126
 
 
@@ -68,22 +69,33 @@ class FilterSetting(BaseModel):
 
 
 class FiltersConfig(BaseModel):
-    above_sma150: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
-    sma150_rising: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True, lookback_days=20))
-    above_sma200: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
-    near_52w_high: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True, max_distance=0.20))
+    above_sma50: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
+    sma50_above_sma200: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
+    near_52w_high: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True, max_distance=0.25))
     positive_6m_return: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
 
 
 class RegimeConfig(BaseModel):
     enabled: bool = True
+    # Primary trading-calendar benchmark and fallback for the sector universe.
     index: str = "^CRSLDX"
     ma_days: int = 200
-    applies_to: List[str] = Field(default_factory=lambda: ["equity_sectoral"])
+    applies_to: List[str] = Field(default_factory=lambda: ["equity_sectoral", "us_equity", "intl_equity"])
+    benchmarks_by_asset_class: Dict[str, str] = Field(default_factory=lambda: {
+        "equity_sectoral": "^CRSLDX",
+        "us_equity": "^GSPC",
+        "intl_equity": "^GSPC",
+    })
+    benchmarks_by_theme: Dict[str, str] = Field(default_factory=lambda: {
+        "nasdaq": "^IXIC",
+        "hang_seng": "^HSI",
+    })
+    fallback_index: str = "^GSPC"
 
 
 class PortfolioConfig(BaseModel):
     max_positions: int = 6
+    # The selector applies this to the first six qualified candidates in rank order.
     entry_rank_limit: int = 6
     max_per_theme: int = 2
     max_per_asset_class: Dict[str, int] = Field(default_factory=lambda: {"commodity": 2, "us_equity": 2})
@@ -93,27 +105,29 @@ class PortfolioConfig(BaseModel):
 
 
 class StopConfig(BaseModel):
-    mode: Literal["atr", "percent", "none"] = "atr"
+    mode: Literal["atr", "percent", "sma", "none"] = "percent"
     atr_multiple: float = 3.0
-    percent: float = 0.15
+    percent: float = 0.10
+    ma_days: int = 50
 
 
 class WeeklyTrendBreakConfig(BaseModel):
-    enabled: bool = True
+    """Legacy configuration retained for reading old custom configs; v2 does not use it."""
+    enabled: bool = False
     ma_days: int = 150
 
 
 class RankExitConfig(BaseModel):
     enabled: bool = True
-    exit_rank: int = 10
+    exit_rank: int = 6
 
 
 class ExitsConfig(BaseModel):
     rank_exit: RankExitConfig = Field(default_factory=RankExitConfig)
     weekly_trend_break: WeeklyTrendBreakConfig = Field(default_factory=WeeklyTrendBreakConfig)
-    initial_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="atr", atr_multiple=3.0, percent=0.15))
-    trailing_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="atr", atr_multiple=3.0, percent=0.20))
-    stop_check_price: Literal["close", "low"] = "close"
+    initial_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="percent", percent=0.10))
+    trailing_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="sma", ma_days=50))
+    stop_check_price: Literal["close"] = "close"
 
 
 class ExecutionConfig(BaseModel):
@@ -126,7 +140,7 @@ class ExecutionConfig(BaseModel):
 
 class BacktestConfig(BaseModel):
     initial_capital: float = 1000000.0
-    start: str = "2019-01-01"
+    start: str = "2021-01-01"
     end: Optional[str] = None
 
 
@@ -144,6 +158,7 @@ class StrategyConfig(BaseModel):
 
 
 def load_config(path: Union[str, Path] = "config/strategy_v1.yaml") -> StrategyConfig:
+    """Load the strategy config, keeping the v1 filename as a compatibility path."""
     p = resolve_path(path)
     if not p.exists():
         return StrategyConfig()

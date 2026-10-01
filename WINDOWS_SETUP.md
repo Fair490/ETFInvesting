@@ -1,6 +1,6 @@
-# Windows 11 Step-by-Step Setup Guide: ETF Momentum System
+# Windows 11 Step-by-Step Setup Guide: ETF Momentum System v2
 
-This guide walks you through setting up and running the **ETF Momentum Scanner + Backtester** with separated **Backend** (Python / FastAPI) and **Frontend** (Vite / Modern Web Dashboard) on a Windows 11 machine.
+This guide walks you through setting up and running the **ETF Momentum Scanner + Backtester (Trade Rules v2)** with separated **Backend** (Python / FastAPI) and **Frontend** (Vite / Modern Web Dashboard) on a Windows 11 machine. The active defaults and entry/exit rules are documented in [Trade Rules v2](info/Trade_Rules_v2.md).
 
 ---
 
@@ -18,7 +18,7 @@ Before starting, ensure you have the following installed on Windows 11:
    pip --version
    ```
 
-### B. Node.js & npm (v18, v20, or v22)
+### B. Node.js & npm (v20.19+, v22.12+, or a current v24 release)
 1. Download from nodejs.org: [Node.js LTS Windows Installer](https://nodejs.org/).
 2. Verify in PowerShell:
    ```powershell
@@ -76,9 +76,9 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 Install frontend dependencies using npm:
 
 ```powershell
-# Install frontend packages (Vite, Chart.js, Lucide)
+# Install locked frontend packages (Vite, Chart.js, Lucide)
 cd frontend
-npm install
+npm ci
 cd ..
 ```
 
@@ -86,12 +86,12 @@ cd ..
 
 ## 5. Verify the Test Suite (Pytest)
 
-Run all 24 acceptance and unit tests to ensure everything is working correctly:
+Run the complete unit and acceptance test suite to ensure everything is working correctly:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
-*Expected: 24 passed in ~4 seconds.*
+*Expected: all collected tests pass.*
 
 ---
 
@@ -133,22 +133,22 @@ npm run dev
 
 ### Tab 1: Momentum Rankings (Scanner)
 - Displays latest rankings of the 34 NSE ETFs.
-- **`LIQUIDBEES.NS` Exclusion:** Liquidbees is excluded from momentum rankings and is used strictly for parking idle or freed cash when there is no trade.
-- **Multi-Timeframe Chart Modal:** Click any ETF row to inspect price action with **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes with SMA150, SMA200, and 52W High indicators intact.
+- **Cash reserve:** `LIQUIDBEES.NS` and cash-theme entries are excluded from ranking. Idle cash is modeled with a 5% annual proxy, compounded by 5%/252 each Nifty 500 session; the engine does not simulate LIQUIDBEES share trades.
+- **Multi-Timeframe Chart Modal:** Click any ETF row to inspect price action with **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes with SMA50, SMA200, and 52-week-high indicators.
 
 ### Tab 2: Backtest Engine
 - Evaluates the strategy over a 3 to 5 year history (`2021-01-01` to current date).
 - **Exit Rules:**
   - **Exit 1:** Position falls out of the top 6 at monthly rebalance (`exit_rank: 6`).
-  - **Exit 2:** 15% hard stop from entry price.
-  - **Exit 3:** 20% trailing stop from highest price since entry.
-  - **Cash Parking:** Capital freed by mid-month exit sits in liquid fund until month-end.
+  - **Exit 2:** 10% hard stop from the entry fill, triggered when the close is at or below the stop.
+  - **Exit 3:** Close below the ratcheting SMA50 trailing threshold.
+  - Monthly rebalances occur on the final Nifty 500 session; close signals fill next session open.
 - Automatically saves run logs to `output/backtests/`.
 
 ### Tab 3: Custom Strategy Tester (Weightage Playground)
 - Interactively test different momentum lookback weights ($w_{1m}, w_{3m}, w_{6m}, w_{12m}$) using real-time sliders.
 - Choose between built-in presets (*Default*, *Equal Weight*, *Intermediate Trend*, *Short-Term*, *Long-Term*) or create custom setups.
-- Adjust hard stop %, trailing stop %, and monthly exit ranks.
+- Adjust the initial hard-stop %, monthly exit rank, optional volatility adjustment, and 0/5-session momentum lag. The v2 SMA50 trailing stop remains fixed.
 - Click **"Run Custom Simulation"** to instantly execute an event-driven backtest, inspect the equity curve, and automatically save the run artifact.
 
 ### Tab 4: Compare Logs
@@ -157,8 +157,8 @@ npm run dev
 - **Performance Bar Chart:** Side-by-side comparison of CAGR, Max Drawdown, and Sharpe Ratio.
 - **Comparison Table:** Full metrics table with run name, weights, risk stops, CAGR, Sharpe, Win Rate, and Total Trades.
 
-### Tab 5: Parameter Sweeps (E1–E15)
-- Evaluates the 15 specification parameter sweeps across sensitivity tests.
+### Tab 5: Parameter Sweeps
+- Evaluates configured sensitivity experiments around weights, lag, volatility adjustment, hard stop, rank exit, regime, positions, and sizing.
 
 ---
 
@@ -171,8 +171,8 @@ You can also run all quantitative engines directly from the terminal without the
 .\.venv\Scripts\python.exe -m backend.scanner --config config/strategy_v1.yaml
 ```
 - Fetches latest market prices.
-- Computes momentum score and ranks all 34 ETFs.
-- Evaluates the 5 qualification filters and Nifty 500 regime.
+- Computes the raw weighted momentum score and ranks enabled, eligible ETFs.
+- Evaluates four entry filters and the appropriate mapped market regime (Nifty 500, Nasdaq, Hang Seng, or S&P 500 fallback).
 - Displays colored terminal tables and saves output to `output/scan_YYYY-MM-DD.md` and `.csv`.
 
 ### B. Run Backtester Simulation
@@ -182,11 +182,11 @@ You can also run all quantitative engines directly from the terminal without the
 - Runs daily event-loop backtester with zero lookahead bias over 3–5 years.
 - Generates equity curves, closed trades log, metrics JSON, and summary markdown in `output/backtest_<run_id>/`.
 
-### C. Run Parameter Sweeps (E1–E15)
+### C. Run Parameter Sweeps
 ```powershell
 .\.venv\Scripts\python.exe -m backend.sweep
 ```
-- Replays parameter variations across weights, skips, vol adjustment, ATR stops, exit ranks, max positions, and sizing schemes.
+- Replays parameter variations across weights, 0/5-session skips, volatility adjustment, initial hard stops, rank exits, regime, max positions, and sizing schemes.
 - Writes full comparison matrix to `output/sweeps/<sweep_id>/results.csv`.
 
 ---

@@ -84,7 +84,7 @@ def test_acceptance_2_no_lookahead():
     ind_trunc = compute_all_indicators(truncated_df)
 
     # Values at t_date must be strictly identical
-    for col in ["Close", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "sma_150", "sma_200", "high_52w", "ATR14"]:
+    for col in ["Close", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "sma_50", "sma_150", "sma_200", "high_52w", "ATR14"]:
         val_full = ind_full.loc[t_date, col]
         val_trunc = ind_trunc.loc[t_date, col]
         assert np.isclose(val_full, val_trunc, equal_nan=True), f"Mismatch in {col} at {t_date}"
@@ -232,15 +232,13 @@ def test_acceptance_7_unconstrained_top_1_reduction():
     cfg.portfolio.max_positions = 1
     cfg.portfolio.entry_rank_limit = 1
     cfg.exits.rank_exit.exit_rank = 1
-    cfg.exits.weekly_trend_break.enabled = False
     cfg.exits.initial_stop.mode = "none"
     cfg.exits.trailing_stop.mode = "none"
     cfg.regime.enabled = False
 
     # Disable all qualification filters
-    cfg.filters.above_sma150.enabled = False
-    cfg.filters.sma150_rising.enabled = False
-    cfg.filters.above_sma200.enabled = False
+    cfg.filters.above_sma50.enabled = False
+    cfg.filters.sma50_above_sma200.enabled = False
     cfg.filters.near_52w_high.enabled = False
     cfg.filters.positive_6m_return.enabled = False
 

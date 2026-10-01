@@ -351,6 +351,10 @@ def align_universe(
             continue
 
         reindexed = df.reindex(bench_index)
+        # Preserve which benchmark sessions have an actual ETF close before
+        # forward-filling for price alignment; synthetic fills do not add history.
+        observed_close = df["Close"].notna().reindex(bench_index, fill_value=False)
+        reindexed["valid_close"] = observed_close.astype(bool)
         # Forward fill at most max_ffill days
         reindexed["Close"] = reindexed["Close"].ffill(limit=max_ffill)
         reindexed["Open"] = reindexed["Open"].ffill(limit=max_ffill).fillna(reindexed["Close"])
@@ -364,6 +368,49 @@ def align_universe(
 
 
 def compute_adtv(df: pd.DataFrame, window: int = 63) -> pd.Series:
-    """Average daily traded value (rolling mean of Close * Volume in INR)."""
+    """Average daily traded value over a full ``window`` of sessions."""
     val = df["Close"] * df["Volume"]
-    return val.rolling(window, min_periods=max(5, window // 2)).mean()
+    return val.rolling(window, min_periods=window).mean()
+
+
+def download_regime_benchmarks(
+    universe_df: pd.DataFrame,
+    regime_cfg: Any,
+    calendar_symbol: str,
+    calendar_df: pd.DataFrame,
+    start: str,
+    cache_mgr: Optional[CacheManager] = None,
+    max_ffill: int = 3
+) -> Dict[str, pd.DataFrame]:
+    """Load each benchmark needed by enabled in-scope ETFs and align to Nifty sessions."""
+    if not regime_cfg.enabled:
+        return {}
+
+    from .filters import regime_benchmark_symbol
+
+    symbols = {calendar_symbol}
+    # Keep the configured primary regime index available for the scanner summary.
+    if regime_cfg.index:
+        symbols.add(regime_cfg.index)
+    for _, row in universe_df.iterrows():
+        enabled_value = row.get("enabled", 1)
+        if pd.isna(enabled_value) or int(enabled_value) != 1:
+            continue
+        symbol = regime_benchmark_symbol(
+            row.get("asset_class", "equity_sectoral"),
+            row.get("theme", "general"),
+            regime_cfg
+        )
+        if symbol:
+            symbols.add(symbol)
+
+    raw_frames: Dict[str, pd.DataFrame] = {}
+    for symbol in sorted(symbols):
+        if symbol == calendar_symbol:
+            frame = calendar_df
+        else:
+            frame = download_ticker(symbol, start=start, cache_mgr=cache_mgr)
+        if frame is not None and not frame.empty:
+            raw_frames[symbol] = frame
+
+    return align_universe(raw_frames, calendar_df, max_ffill=max_ffill)

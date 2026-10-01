@@ -12,13 +12,12 @@ import numpy as np
 import pandas as pd
 
 from .config import StrategyConfig
-from .data import CacheManager, align_universe, download_ticker
-from .filters import check_regime, evaluate_etf_filters
+from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker
+from .filters import check_regime, evaluate_etf_filters, regime_benchmark_symbol
 from .indicators import compute_all_indicators
 from .portfolio import (
     Position,
     check_daily_stop_triggered,
-    check_weekly_trend_break,
     compute_stops_at_entry,
     compute_target_weights,
     run_monthly_rebalance_selection,
@@ -62,12 +61,17 @@ class BacktestEngine:
         config: StrategyConfig,
         universe_df: pd.DataFrame,
         aligned_dfs: Dict[str, pd.DataFrame],
-        benchmark_df: pd.DataFrame
+        benchmark_df: pd.DataFrame,
+        regime_dfs: Optional[Dict[str, pd.DataFrame]] = None
     ):
         self.cfg = config
         self.universe_df = universe_df
         self.aligned_dfs = aligned_dfs
         self.benchmark_df = benchmark_df
+        self.regime_dfs = dict(regime_dfs or {})
+        # Sector regimes share the Nifty 500 calendar/index by default.
+        self.regime_dfs.setdefault(config.data.benchmark, benchmark_df)
+        self.regime_dfs.setdefault(config.regime.index, benchmark_df if config.regime.index == config.data.benchmark else self.regime_dfs.get(config.regime.index, pd.DataFrame()))
 
         # Precompute indicators for all tickers up to full history
         self.indicators: Dict[str, pd.DataFrame] = {}
@@ -118,23 +122,20 @@ class BacktestEngine:
         positions_history = []
         total_costs_paid = 0.0
 
-        # Identify month-ends and week-ends
-        is_month_end_list = []
-        is_week_end_list = []
-        for i in range(len(sim_dates)):
-            cur_d = sim_dates[i]
-            if i == len(sim_dates) - 1:
-                is_month_end_list.append(True)
-                is_week_end_list.append(True)
-            else:
-                next_d = sim_dates[i + 1]
-                is_month_end_list.append(next_d.month != cur_d.month)
-                is_week_end_list.append(next_d.dayofweek <= cur_d.dayofweek)
+        # Rebalance only on a benchmark session followed by the next calendar month.
+        # Use the full benchmark calendar so a truncated simulation end does not
+        # accidentally create a mid-month rebalance.
+        month_end_dates = set()
+        for calendar_idx in range(len(bench_dates) - 1):
+            current_calendar_date = bench_dates[calendar_idx]
+            next_calendar_date = bench_dates[calendar_idx + 1]
+            if next_calendar_date.month != current_calendar_date.month:
+                month_end_dates.add(current_calendar_date)
+        is_month_end_list = [date in month_end_dates for date in sim_dates]
 
         # Main daily loop
         for i, current_date in enumerate(sim_dates):
             is_month_end = is_month_end_list[i]
-            is_week_end = is_week_end_list[i]
 
             # ---------------------------------------------------------
             # 1. Fill pending orders at TODAY'S OPEN
@@ -243,9 +244,13 @@ class BacktestEngine:
                 cash -= total_cash_needed
                 total_costs_paid += cost
 
-                # Determine initial & trailing stop using ATR known at signal time (yesterday's close)
+                # Stop references come from the signal close; the order itself fills
+                # at this session's open, so no fill-bar close is used as a signal.
                 signal_atr = ord_info.get("signal_atr", fill_price * 0.03)
-                init_stop, trail_stop = compute_stops_at_entry(fill_price, signal_atr, cfg)
+                signal_sma50 = ord_info.get("signal_sma50", np.nan)
+                init_stop, trail_stop = compute_stops_at_entry(
+                    fill_price, signal_atr, cfg, sma_value=signal_sma50
+                )
 
                 u_info = self.universe_lookup.get(t, {})
                 ac = u_info.get("asset_class", "equity_sectoral")
@@ -282,7 +287,12 @@ class BacktestEngine:
                     c_val = pos.highest_close
 
                 atr_val = float(ind_df.loc[current_date, "ATR14"]) if (ind_df is not None and current_date in ind_df.index) else pos.atr_at_entry
-                update_position_stops(pos, c_val, atr_val, cfg)
+                sma50_val = (
+                    float(ind_df.loc[current_date, "sma_50"])
+                    if (ind_df is not None and current_date in ind_df.index)
+                    else np.nan
+                )
+                update_position_stops(pos, c_val, atr_val, cfg, current_sma50=sma50_val)
 
                 val = pos.units * c_val
                 market_value_positions += val
@@ -316,7 +326,11 @@ class BacktestEngine:
                     c_val = float(t_df.loc[current_date, "Close"])
                     l_val = float(t_df.loc[current_date, "Low"])
                     triggered, stop_reason = check_daily_stop_triggered(
-                        pos, c_val, l_val, cfg.exits.stop_check_price
+                        pos,
+                        c_val,
+                        l_val,
+                        cfg.exits.stop_check_price,
+                        trailing_mode=cfg.exits.trailing_stop.mode
                     )
                     if triggered:
                         pending_orders.append({
@@ -325,25 +339,6 @@ class BacktestEngine:
                             "reason": f"stop_hit ({stop_reason})"
                         })
                         stop_sell_tickers.add(t)
-
-            # ---------------------------------------------------------
-            # 4. Weekly Trend Check (at week-end Close)
-            # ---------------------------------------------------------
-            if is_week_end and cfg.exits.weekly_trend_break.enabled:
-                for t, pos in positions.items():
-                    if t in stop_sell_tickers:
-                        continue
-                    ind_df = self.indicators.get(t)
-                    if ind_df is not None and current_date in ind_df.index:
-                        c_val = float(ind_df.loc[current_date, "Close"])
-                        sma150 = float(ind_df.loc[current_date, f"sma_{cfg.exits.weekly_trend_break.ma_days}"])
-                        if check_weekly_trend_break(pos, c_val, sma150, cfg.exits.weekly_trend_break.enabled):
-                            pending_orders.append({
-                                "ticker": t,
-                                "action": "SELL",
-                                "reason": "weekly_trend_break"
-                            })
-                            stop_sell_tickers.add(t)
 
             # ---------------------------------------------------------
             # 5. Monthly Rebalance Check (at month-end Close)
@@ -370,7 +365,24 @@ class BacktestEngine:
                     else:
                         filter_results[tk] = {"qualified": False}
 
-                regime_ok, _, _ = check_regime(current_date, self.benchmark_df, cfg.regime)
+                # Resolve each candidate's own benchmark regime. Commodity and
+                # debt/cash asset classes are exempt; a regime breach never
+                # forces liquidation of retained positions.
+                regime_by_ticker: Dict[str, bool] = {}
+                for _, universe_row in self.universe_df.iterrows():
+                    ticker = universe_row["ticker"]
+                    regime_symbol = regime_benchmark_symbol(
+                        universe_row.get("asset_class", "equity_sectoral"),
+                        universe_row.get("theme", "general"),
+                        cfg.regime
+                    )
+                    if regime_symbol is None:
+                        regime_by_ticker[ticker] = True
+                        continue
+                    regime_frame = self.regime_dfs.get(regime_symbol)
+                    regime_by_ticker[ticker] = check_regime(
+                        current_date, regime_frame, cfg.regime
+                    )[0]
 
                 # Active positions that are NOT already queued for stop sell
                 active_positions = {t: p for t, p in positions.items() if t not in stop_sell_tickers}
@@ -379,7 +391,7 @@ class BacktestEngine:
                     ranked_df=ranked_df,
                     filter_results=filter_results,
                     current_positions=active_positions,
-                    regime_ok=regime_ok,
+                    regime_ok=regime_by_ticker,
                     cfg=cfg
                 )
 
@@ -401,12 +413,14 @@ class BacktestEngine:
                 for cand in buy_candidates:
                     t = cand["ticker"]
                     atr_sig = float(self.indicators[t].loc[current_date, "ATR14"]) if current_date in self.indicators[t].index else 0.0
+                    sma50_sig = float(self.indicators[t].loc[current_date, "sma_50"]) if current_date in self.indicators[t].index else np.nan
                     pending_orders.append({
                         "ticker": t,
                         "action": "BUY",
                         "reason": f"qualified_leader (rank #{cand['rank']})",
                         "target_weight": weights.get(t, 1.0 / cfg.portfolio.max_positions),
-                        "signal_atr": atr_sig
+                        "signal_atr": atr_sig,
+                        "signal_sma50": sma50_sig
                     })
 
         # Assemble results
@@ -465,8 +479,12 @@ def main():
     bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
     etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
     aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+    regime_dfs = download_regime_benchmarks(
+        universe_df, cfg.regime, cfg.data.benchmark, bench_df,
+        start=cfg.data.start_date, cache_mgr=cache_mgr
+    )
 
-    engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+    engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
     results = engine.run(start_date=args.start, end_date=args.end)
 
     # Benchmark equity curve
@@ -477,7 +495,8 @@ def main():
         equity_df=results["equity_df"],
         trades_df=results["trades_df"],
         benchmark_equity=bench_equity,
-        starting_capital=cfg.backtest.initial_capital
+        starting_capital=cfg.backtest.initial_capital,
+        rf_annual=cfg.data.cash_annual_rate
     )
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -15,13 +15,12 @@ from rich.panel import Panel
 from rich.table import Table
 
 from .config import StrategyConfig, load_config, resolve_path
-from .data import CacheManager, align_universe, download_ticker, validate_series
-from .filters import check_regime, evaluate_etf_filters
+from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker, validate_series
+from .filters import check_regime, evaluate_etf_filters, regime_benchmark_symbol
 from .indicators import compute_all_indicators
 from .portfolio import (
     Position,
     check_daily_stop_triggered,
-    check_weekly_trend_break,
     compute_stops_at_entry,
     compute_target_weights,
     run_monthly_rebalance_selection,
@@ -89,7 +88,7 @@ def run_scanner(
     universe_df = load_universe(cfg.universe.file)
     cache_mgr = CacheManager()
 
-    console.print(Panel(f"[bold cyan]ETF Momentum Scanner v1[/bold cyan] | Strategy: [yellow]{cfg.strategy.name}[/yellow]"))
+    console.print(Panel(f"[bold cyan]ETF Momentum Scanner v2[/bold cyan] | Strategy: [yellow]{cfg.strategy.name}[/yellow]"))
 
     # 1. Fetch data & Validate
     tickers = universe_df["ticker"].tolist()
@@ -121,8 +120,12 @@ def run_scanner(
         if len(all_warnings) > 10:
             console.print(f"  [dim]... and {len(all_warnings) - 10} more warnings[/dim]")
 
-    # Align universe to benchmark trading calendar
+    # Align universe and every regime index to the Nifty 500 trading calendar.
     aligned = align_universe(etf_dfs, bench_df, max_ffill=3)
+    regime_dfs = download_regime_benchmarks(
+        universe_df, cfg.regime, bench_symbol, bench_df,
+        start=cfg.data.start_date, cache_mgr=cache_mgr
+    )
 
     # Compute indicators
     indicators_by_ticker: Dict[str, pd.DataFrame] = {}
@@ -141,14 +144,39 @@ def run_scanner(
         raise ValueError("No valid benchmark dates found.")
     latest_date = common_dates[-1]
 
-    # Check regime
+    # Main Nifty 500 regime is retained as a concise market-status summary.
     regime_ok, bench_c, bench_sma = check_regime(latest_date, bench_df, cfg.regime)
 
-    # Regime Output
-    reg_status_str = "[bold green]OK (Uptrend)[/bold green]" if regime_ok else "[bold red]BLOCKED (Downtrend)[/bold red]"
-    console.print(f"\n[bold]Regime Status ({latest_date.strftime('%Y-%m-%d')}):[/bold] Benchmark Close: [cyan]{bench_c:,.2f}[/cyan] vs {cfg.regime.ma_days}d SMA: [cyan]{bench_sma:,.2f}[/cyan] -> Status: {reg_status_str}")
-    if not regime_ok:
-        console.print(f"  [red]New entries BLOCKED for asset classes:[/red] {', '.join(cfg.regime.applies_to)}")
+    # Entry regime is evaluated against each ticker's mapped broad-market index.
+    regime_by_ticker: Dict[str, bool] = {}
+    regime_status_by_ticker: Dict[str, Dict[str, Any]] = {}
+    for _, universe_row in universe_df.iterrows():
+        ticker = universe_row["ticker"]
+        symbol = regime_benchmark_symbol(
+            universe_row.get("asset_class", "equity_sectoral"),
+            universe_row.get("theme", "general"),
+            cfg.regime
+        )
+        if symbol is None:
+            regime_by_ticker[ticker] = True
+            regime_status_by_ticker[ticker] = {"benchmark": None, "ok": True, "close": None, "sma": None}
+            continue
+        status_ok, regime_close, regime_sma = check_regime(
+            latest_date, regime_dfs.get(symbol), cfg.regime
+        )
+        regime_by_ticker[ticker] = status_ok
+        regime_status_by_ticker[ticker] = {
+            "benchmark": symbol,
+            "ok": status_ok,
+            "close": regime_close if np.isfinite(regime_close) else None,
+            "sma": regime_sma if np.isfinite(regime_sma) else None,
+        }
+
+    reg_status_str = "[bold green]OK (Above SMA)[/bold green]" if regime_ok else "[bold red]BLOCKED / UNAVAILABLE[/bold red]"
+    console.print(f"\n[bold]Nifty 500 Regime ({latest_date.strftime('%Y-%m-%d')}):[/bold] Close: [cyan]{bench_c:,.2f}[/cyan] vs {cfg.regime.ma_days}d SMA: [cyan]{bench_sma:,.2f}[/cyan] -> {reg_status_str}")
+    if cfg.regime.enabled:
+        checked = sorted({value["benchmark"] for value in regime_status_by_ticker.values() if value["benchmark"]})
+        console.print(f"  Entry regime indices: {', '.join(checked) if checked else 'none (all classes exempt)'}")
 
     # Evaluate filters & Rank universe
     filter_results: Dict[str, Dict[str, Any]] = {}
@@ -156,10 +184,15 @@ def run_scanner(
         ind_df = indicators_by_ticker.get(t)
         if ind_df is not None and latest_date in ind_df.index:
             row_t = ind_df.loc[latest_date]
-            f_res = evaluate_etf_filters(row_t, cfg.filters)
-            filter_results[t] = f_res
+            filter_results[t] = evaluate_etf_filters(row_t, cfg.filters)
         else:
-            filter_results[t] = {"qualified": False, "above_sma150": False, "sma150_rising": False, "above_sma200": False, "near_52w_high": False, "positive_6m_return": False}
+            filter_results[t] = {
+                "qualified": False,
+                "above_sma50": False,
+                "sma50_above_sma200": False,
+                "near_52w_high": False,
+                "positive_6m_return": False,
+            }
 
     ranked_df = rank_universe_on_date(
         date=latest_date,
@@ -170,9 +203,13 @@ def run_scanner(
         min_adtv_inr=cfg.universe.min_adtv_inr
     )
 
-    # Merge filter columns into ranked_df for display & export
-    for f_name in ["above_sma150", "sma150_rising", "above_sma200", "near_52w_high", "positive_6m_return", "qualified"]:
+    # Merge the v2 filter and ticker-specific regime results for display/export.
+    for f_name in ["above_sma50", "sma50_above_sma200", "near_52w_high", "positive_6m_return", "qualified"]:
         ranked_df[f_name] = ranked_df["ticker"].apply(lambda tk: filter_results.get(tk, {}).get(f_name, False))
+    ranked_df["regime_ok"] = ranked_df["ticker"].map(regime_by_ticker).fillna(False)
+    ranked_df["regime_benchmark"] = ranked_df["ticker"].map(
+        lambda ticker: regime_status_by_ticker.get(ticker, {}).get("benchmark")
+    )
 
     # Output 1: Ranking Table
     table = Table(title=f"ETF Momentum Rankings ({latest_date.strftime('%Y-%m-%d')})", header_style="bold magenta")
@@ -187,11 +224,11 @@ def run_scanner(
     table.add_column("Vol (6M)", justify="right")
     table.add_column("Score", justify="right", style="bold cyan")
     table.add_column("ADTV (Cr)", justify="right")
-    table.add_column("Filters (150/Rise/200/52w/6m+)", justify="center")
+    table.add_column("Filters (50/50>200/52w/6m+)", justify="center")
     table.add_column("Qualified", justify="center")
 
     for _, row in ranked_df.iterrows():
-        rk = f"#{int(row['rank'])}" if not np.isnan(row["rank"]) else "—"
+        rk = f"#{int(row['rank'])}" if pd.notna(row["rank"]) else "—"
         r1 = f"{row['R_1m']*100:+.1f}%" if not np.isnan(row["R_1m"]) else "—"
         r3 = f"{row['R_3m']*100:+.1f}%" if not np.isnan(row["R_3m"]) else "—"
         r6 = f"{row['R_6m']*100:+.1f}%" if not np.isnan(row["R_6m"]) else "—"
@@ -201,9 +238,8 @@ def run_scanner(
         adtv = f"{row['adtv_63']/1e7:.2f}" if not np.isnan(row["adtv_63"]) else "—"
 
         f_codes = "".join([
-            "Y" if row["above_sma150"] else "N",
-            "Y" if row["sma150_rising"] else "N",
-            "Y" if row["above_sma200"] else "N",
+            "Y" if row["above_sma50"] else "N",
+            "Y" if row["sma50_above_sma200"] else "N",
             "Y" if row["near_52w_high"] else "N",
             "Y" if row["positive_6m_return"] else "N",
         ])
@@ -228,27 +264,26 @@ def run_scanner(
             c_val = float(r_t["Close"])
             l_val = float(r_t["Low"])
             atr_val = float(r_t.get("ATR14", c_val * 0.02))
-            update_position_stops(pos, c_val, atr_val, cfg)
+            sma_history = ind_df.loc[pos.entry_date:latest_date, "sma_50"] if "sma_50" in ind_df.columns else pd.Series(dtype=float)
+            sma50_val = float(sma_history.max()) if not sma_history.empty and pd.notna(sma_history.max()) else float(r_t.get("sma_50", np.nan))
+            update_position_stops(pos, c_val, atr_val, cfg, current_sma50=sma50_val)
 
-            # Daily stop trigger
-            hit_stop, stop_reason = check_daily_stop_triggered(pos, c_val, l_val, cfg.exits.stop_check_price)
+            # V2 evaluates both the 10% hard stop and ratcheting SMA50 stop daily at close.
+            hit_stop, stop_reason = check_daily_stop_triggered(
+                pos, c_val, l_val, cfg.exits.stop_check_price,
+                trailing_mode=cfg.exits.trailing_stop.mode
+            )
             if hit_stop:
                 holdings_actions.append({"ticker": t, "action": "SELL", "reason": f"stop_hit ({stop_reason})", "stop": pos.trailing_stop})
-                continue
 
-            # Weekly trend check (check if latest_date is week end)
-            is_weekend = latest_date.dayofweek >= 4 or True  # can be checked on scan day
-            sma150 = float(r_t.get("sma_150", np.nan))
-            if is_weekend and check_weekly_trend_break(pos, c_val, sma150, cfg.exits.weekly_trend_break.enabled):
-                holdings_actions.append({"ticker": t, "action": "SELL", "reason": "weekly_trend_break", "stop": pos.trailing_stop})
-                continue
-
-    # Monthly rebalance selection
+    # Monthly rank selection is independent of market regime for existing holdings.
+    stop_sold_tickers = {action["ticker"] for action in holdings_actions}
+    active_holdings = {ticker: pos for ticker, pos in holdings.items() if ticker not in stop_sold_tickers}
     sell_orders, buy_candidates, skip_reasons = run_monthly_rebalance_selection(
         ranked_df=ranked_df,
         filter_results=filter_results,
-        current_positions=holdings,
-        regime_ok=regime_ok,
+        current_positions=active_holdings,
+        regime_ok=regime_by_ticker,
         cfg=cfg
     )
 
@@ -281,8 +316,8 @@ def run_scanner(
         w = weights.get(t, 1.0 / cfg.portfolio.max_positions)
         action_table.add_row(t, "[bold green]BUY[/bold green]", f"Qualified Leader (Rank #{int(cand['rank'])})", f"Target: {w*100:.1f}%")
 
-    if not buy_candidates and not holdings:
-        action_table.add_row("—", "[cyan]CASH[/cyan]", "No qualified candidates or regime blocked", "100.0%")
+    if not buy_candidates and not active_holdings:
+        action_table.add_row("—", "[cyan]CASH[/cyan]", f"No qualified entries; idle reserve proxy earns {cfg.data.cash_annual_rate*100:.1f}% annualized", "100.0%")
 
     console.print(action_table)
 
@@ -304,13 +339,15 @@ def run_scanner(
     with open(md_file, "w", encoding="utf-8") as f:
         f.write(f"# ETF Momentum Scan: {date_str}\n\n")
         f.write(f"- **Strategy:** `{cfg.strategy.name}`\n")
-        f.write(f"- **Benchmark:** `{bench_symbol}` (Close: {bench_c:,.2f}, 200d SMA: {bench_sma:,.2f}) -> Regime: **{'OK' if regime_ok else 'BLOCKED'}**\n")
+        f.write(f"- **Trading-calendar benchmark:** `{bench_symbol}` (Close: {bench_c:,.2f}, 200d SMA: {bench_sma:,.2f}) -> Regime: **{'OK' if regime_ok else 'BLOCKED / UNAVAILABLE'}**\n")
+        f.write(f"- **Cash reserve proxy:** {cfg.data.cash_annual_rate*100:.1f}% annual rate, compounded each benchmark session\n")
         f.write(f"- **Ranked ETFs:** {len(ranked_df[ranked_df['rank'].notna()])} / {len(universe_df)}\n\n")
         f.write("## Rankings & Qualification\n\n")
+        ranking_columns = ["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "above_sma50", "sma50_above_sma200", "near_52w_high", "positive_6m_return", "qualified", "regime_benchmark", "regime_ok"]
         try:
-            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
+            f.write(ranked_df[ranking_columns].to_markdown(index=False))
         except Exception:
-            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_string(index=False))
+            f.write(ranked_df[ranking_columns].to_string(index=False))
         f.write("\n\n## Action Sheet\n\n")
         f.write(f"- **BUY Candidates:** {', '.join(buying_tickers) if buying_tickers else 'None'}\n")
         f.write(f"- **SELL Orders:** {', '.join([s['ticker'] for s in sell_orders]) if sell_orders else 'None'}\n")
@@ -321,7 +358,9 @@ def run_scanner(
         "ranked_df": ranked_df,
         "buy_candidates": buy_candidates,
         "sell_orders": sell_orders,
-        "regime_ok": regime_ok
+        "regime_ok": regime_ok,
+        "regime_by_ticker": regime_status_by_ticker,
+        "cash_annual_rate": cfg.data.cash_annual_rate
     }
 
 

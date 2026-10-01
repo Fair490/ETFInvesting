@@ -1,9 +1,8 @@
 """
-Qualification and regime filters.
-Returns detailed filter breakdowns per ETF to identify why an ETF qualified or failed.
+V2 entry qualification and benchmark-regime filters.
 """
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -15,68 +14,65 @@ def evaluate_etf_filters(
     row_t: pd.Series,
     filters_cfg: FiltersConfig
 ) -> Dict[str, Any]:
-    """
-    Evaluates each enabled qualification filter on date t for an ETF.
-    Returns dictionary with boolean per filter, plus overall 'qualified' boolean.
-    """
+    """Evaluate the four v2 entry filters and return each result plus ``qualified``."""
     close = float(row_t.get("Close", np.nan))
-    sma_150 = float(row_t.get("sma_150", np.nan))
+    sma_50 = float(row_t.get("sma_50", np.nan))
     sma_200 = float(row_t.get("sma_200", np.nan))
-    sma_150_slope = bool(row_t.get("sma_150_slope", False))
     dist_from_high = float(row_t.get("dist_from_high", np.nan))
     r_6m = float(row_t.get("R_6m", np.nan))
 
-    results: Dict[str, Any] = {}
-    passes_all = True
+    checks: Dict[str, bool] = {}
 
-    # 1. above_sma150
-    if filters_cfg.above_sma150.enabled:
-        cond = bool(not np.isnan(close) and not np.isnan(sma_150) and close > sma_150)
-        results["above_sma150"] = cond
-        if not cond:
-            passes_all = False
+    if filters_cfg.above_sma50.enabled:
+        checks["above_sma50"] = bool(np.isfinite(close) and np.isfinite(sma_50) and close > sma_50)
     else:
-        results["above_sma150"] = True
+        checks["above_sma50"] = True
 
-    # 2. sma150_rising
-    if filters_cfg.sma150_rising.enabled:
-        cond = sma_150_slope
-        results["sma150_rising"] = cond
-        if not cond:
-            passes_all = False
+    if filters_cfg.sma50_above_sma200.enabled:
+        checks["sma50_above_sma200"] = bool(np.isfinite(sma_50) and np.isfinite(sma_200) and sma_50 > sma_200)
     else:
-        results["sma150_rising"] = True
+        checks["sma50_above_sma200"] = True
 
-    # 3. above_sma200
-    if filters_cfg.above_sma200.enabled:
-        cond = bool(not np.isnan(close) and not np.isnan(sma_200) and close > sma_200)
-        results["above_sma200"] = cond
-        if not cond:
-            passes_all = False
-    else:
-        results["above_sma200"] = True
-
-    # 4. near_52w_high
     if filters_cfg.near_52w_high.enabled:
-        max_dist = filters_cfg.near_52w_high.max_distance or 0.20
-        cond = bool(not np.isnan(dist_from_high) and dist_from_high <= max_dist)
-        results["near_52w_high"] = cond
-        if not cond:
-            passes_all = False
+        max_dist = filters_cfg.near_52w_high.max_distance
+        if max_dist is None:
+            max_dist = 0.25
+        checks["near_52w_high"] = bool(np.isfinite(dist_from_high) and dist_from_high <= max_dist)
     else:
-        results["near_52w_high"] = True
+        checks["near_52w_high"] = True
 
-    # 5. positive_6m_return
     if filters_cfg.positive_6m_return.enabled:
-        cond = bool(not np.isnan(r_6m) and r_6m > 0.0)
-        results["positive_6m_return"] = cond
-        if not cond:
-            passes_all = False
+        checks["positive_6m_return"] = bool(np.isfinite(r_6m) and r_6m > 0.0)
     else:
-        results["positive_6m_return"] = True
+        checks["positive_6m_return"] = True
 
-    results["qualified"] = passes_all
-    return results
+    checks["qualified"] = all(checks.values())
+    return checks
+
+
+def regime_benchmark_symbol(
+    asset_class: str,
+    theme: Optional[str],
+    regime_cfg: RegimeConfig
+) -> Optional[str]:
+    """Resolve the index used for an ETF's entry-regime check; exempt classes return None."""
+    if not regime_cfg.enabled:
+        return None
+
+    asset_class = str(asset_class or "").strip().lower()
+    applies_to = {str(value).strip().lower() for value in regime_cfg.applies_to}
+    if asset_class not in applies_to:
+        return None
+
+    theme_key = str(theme or "").strip().lower()
+    theme_map = {str(key).strip().lower(): value for key, value in regime_cfg.benchmarks_by_theme.items()}
+    class_map = {str(key).strip().lower(): value for key, value in regime_cfg.benchmarks_by_asset_class.items()}
+
+    if theme_key in theme_map:
+        return theme_map[theme_key]
+    if asset_class in class_map:
+        return class_map[asset_class]
+    return regime_cfg.fallback_index or regime_cfg.index
 
 
 def check_regime(
@@ -85,27 +81,26 @@ def check_regime(
     regime_cfg: RegimeConfig
 ) -> Tuple[bool, float, float]:
     """
-    Checks if benchmark is in an uptrend: Close > SMA(ma_days).
-    Returns (regime_ok, close, sma).
+    Checks ``benchmark close > its 200-session SMA``.
+
+    Missing prices or an unavailable full moving average are treated as not in
+    regime (fail closed), rather than allowing a new purchase without a check.
+    Returns ``(regime_ok, close, sma)``.
     """
     if not regime_cfg.enabled:
         return True, 0.0, 0.0
 
-    if benchmark_df.empty or date not in benchmark_df.index:
-        return True, 0.0, 0.0
+    if benchmark_df is None or benchmark_df.empty or date not in benchmark_df.index or "Close" not in benchmark_df:
+        return False, np.nan, np.nan
 
-    c = benchmark_df["Close"]
-    ma_days = regime_cfg.ma_days
-    sma = c.rolling(ma_days, min_periods=ma_days).mean()
+    close_series = pd.to_numeric(benchmark_df["Close"], errors="coerce")
+    sma_series = close_series.rolling(regime_cfg.ma_days, min_periods=regime_cfg.ma_days).mean()
+    bench_close = float(close_series.loc[date])
+    bench_sma = float(sma_series.loc[date])
 
-    bench_close = float(c.loc[date])
-    bench_sma = float(sma.loc[date]) if date in sma.index else np.nan
-
-    if np.isnan(bench_sma):
-        return True, bench_close, bench_close
-
-    regime_ok = bench_close > bench_sma
-    return regime_ok, bench_close, bench_sma
+    if not np.isfinite(bench_close) or not np.isfinite(bench_sma):
+        return False, bench_close, bench_sma
+    return bool(bench_close > bench_sma), bench_close, bench_sma
 
 
 def is_entry_allowed_by_regime(
@@ -113,10 +108,8 @@ def is_entry_allowed_by_regime(
     regime_ok: bool,
     regime_cfg: RegimeConfig
 ) -> bool:
-    """
-    Returns False if regime is blocked AND the asset class is subject to regime check.
-    """
+    """Legacy convenience check for a single, already-resolved regime flag."""
     if not regime_cfg.enabled or regime_ok:
         return True
-
-    return asset_class not in regime_cfg.applies_to
+    applies_to = {str(value).strip().lower() for value in regime_cfg.applies_to}
+    return str(asset_class).strip().lower() not in applies_to

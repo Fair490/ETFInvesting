@@ -54,7 +54,7 @@ def compute_drawdown_metrics(equity: pd.Series) -> Dict[str, Any]:
 
 def compute_risk_ratios(
     equity: pd.Series,
-    rf_annual: float = 0.06
+    rf_annual: float = 0.05
 ) -> Dict[str, float]:
     if len(equity) < 2:
         return {"volatility": 0.0, "sharpe": 0.0, "sortino": 0.0}
@@ -173,7 +173,7 @@ def compute_full_metrics(
     trades_df: pd.DataFrame,
     benchmark_equity: Optional[pd.Series] = None,
     starting_capital: float = 1000000.0,
-    rf_annual: float = 0.06
+    rf_annual: float = 0.05
 ) -> Dict[str, Any]:
     """
     Computes complete performance report across all categories.

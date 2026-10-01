@@ -13,6 +13,7 @@ from backend.indicators import (
     compute_sma,
     compute_sma_slope,
     compute_volatility,
+    compute_all_indicators,
 )
 
 
@@ -55,6 +56,26 @@ def test_52w_high_and_dist():
     dist = compute_dist_from_high(close, high)
     # 1 - 114 / 120 = 1 - 0.95 = 0.05
     assert np.isclose(dist.iloc[-1], 0.05)
+
+
+def test_v2_sma50_full_adtv_and_252_session_high_windows():
+    dates = pd.date_range("2024-01-01", periods=300, freq="B")
+    close = pd.Series(np.linspace(100, 130, len(dates)), index=dates)
+    frame = pd.DataFrame({
+        "Open": close,
+        "High": close + 1,
+        "Low": close - 1,
+        "Close": close,
+        "Volume": 100_000,
+    }, index=dates)
+    indicators = compute_all_indicators(frame)
+
+    assert np.isnan(indicators["sma_50"].iloc[48])
+    assert np.isclose(indicators["sma_50"].iloc[49], close.iloc[:50].mean())
+    assert np.isnan(indicators["adtv_63"].iloc[61])
+    assert np.isclose(indicators["adtv_63"].iloc[62], (close.iloc[:63] * 100_000).mean())
+    assert np.isnan(indicators["high_52w"].iloc[250])
+    assert np.isfinite(indicators["high_52w"].iloc[251])
 
 
 def test_atr_modes():

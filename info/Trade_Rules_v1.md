@@ -1,10 +1,10 @@
 # ETF Momentum Strategy — Trade Rules v1
 
-**Purpose:** Reference for the entry, exit, ranking, scoring, sizing, and execution rules implemented by this repository.
+> **Historical reference only.** Trade Rules v2 supersedes these defaults and active implementations. See [`Trade_Rules_v2.md`](Trade_Rules_v2.md) for the current rules.
 
-**Defaults documented here:** `config/strategy_v1.yaml` and `config/universe.csv`. The backtest and scanner use the shared ranking, filter, and portfolio logic in `backend/`. The Custom Strategy Tester can override the momentum weights and selected exit settings; its other rules remain the v1 defaults.
+**Purpose:** Historical snapshot of the former v1 entry, exit, ranking, scoring, sizing, and execution rules.
 
-> If a setting changes in the YAML or implementation, update this document. The current code/configuration is authoritative.
+**Historical defaults:** This document records the v1 behavior that preceded Trade Rules v2. The filename `config/strategy_v1.yaml` is retained for compatibility, but its active values and the current backend implement v2. See [`Trade_Rules_v2.md`](Trade_Rules_v2.md) for the authoritative current specification.
 
 ## 1. Strategy at a glance
 

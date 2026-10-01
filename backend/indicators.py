@@ -49,8 +49,8 @@ def compute_sma_slope(sma: pd.Series, lookback: int = 20) -> pd.Series:
 
 
 def compute_52w_high(close: pd.Series, window: int = 252) -> pd.Series:
-    """Rolling 52-week (252-day) maximum close."""
-    return close.rolling(window=window, min_periods=window // 2).max()
+    """Rolling maximum close over a complete 252-session lookback."""
+    return close.rolling(window=window, min_periods=window).max()
 
 
 def compute_dist_from_high(close: pd.Series, high_52w: pd.Series) -> pd.Series:
@@ -105,6 +105,11 @@ def compute_all_indicators(
     out["High"] = h
     out["Low"] = lo
     out["Volume"] = v
+    out["valid_close"] = (
+        df["valid_close"].fillna(False).astype(bool)
+        if "valid_close" in df.columns
+        else c.notna()
+    )
 
     # Returns
     rets = compute_returns(c, lookbacks=lookbacks, skip_recent_days=skip_recent_days)
@@ -116,7 +121,9 @@ def compute_all_indicators(
     # Volatility
     out["vol_6m"] = compute_volatility(c, window=vol_lookback)
 
-    # SMAs
+    # SMAs used by v2 entry filters and trailing exit. SMA150 remains available
+    # for compatibility with historical chart consumers, but is not a v2 signal.
+    out["sma_50"] = compute_sma(c, window=50)
     out["sma_150"] = compute_sma(c, window=150)
     out["sma_200"] = compute_sma(c, window=200)
     out["sma_150_slope"] = compute_sma_slope(out["sma_150"], lookback=20)
@@ -130,6 +137,6 @@ def compute_all_indicators(
 
     # ADTV
     val = c * v
-    out["adtv_63"] = val.rolling(63, min_periods=30).mean()
+    out["adtv_63"] = val.rolling(63, min_periods=63).mean()
 
     return out

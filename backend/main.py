@@ -8,7 +8,7 @@ import argparse
 from datetime import datetime
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +20,7 @@ import uvicorn
 
 from .backtest import BacktestEngine
 from .config import StrategyConfig, load_config, resolve_path
-from .data import CacheManager, align_universe, download_ticker
+from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker
 from .logs import delete_backtest_run, get_backtest_run, list_backtest_runs, save_backtest_run
 from .metrics import compute_full_metrics
 from .portfolio import compute_target_weights, run_monthly_rebalance_selection
@@ -30,7 +30,7 @@ from .sweep import run_all_sweeps
 
 app = FastAPI(
     title="ETF Momentum Scanner & Backtester Backend API",
-    version="1.0.0",
+    version="2.0.0",
     description="REST API for Indian ETF Momentum Trading System"
 )
 
@@ -50,10 +50,9 @@ class CustomBacktestPayload(BaseModel):
     w3: float = 0.40
     w6: float = 0.30
     w12: float = 0.20
-    skip_recent_days: int = 0
-    volatility_adjust: bool = True
-    initial_stop_pct: float = 0.15
-    trailing_stop_pct: float = 0.20
+    skip_recent_days: Literal[0, 5] = 0
+    volatility_adjust: bool = False
+    initial_stop_pct: float = 0.10
     exit_rank: int = 6
     start_date: Optional[str] = None
 
@@ -81,8 +80,8 @@ def api_scan() -> Dict[str, Any]:
         res = run_scanner(config_path=cfg_path)
         ranked_df = res["ranked_df"].copy()
 
-        # Replace NaN with None for valid JSON serialization
-        ranked_df = ranked_df.replace({np.nan: None})
+        # Convert nullable ranks and other missing indicators to JSON-safe Python values.
+        ranked_df = ranked_df.astype(object).where(pd.notna(ranked_df), None)
         records = ranked_df.to_dict(orient="records")
 
         # Qualified and Elite counts
@@ -92,6 +91,8 @@ def api_scan() -> Dict[str, Any]:
         return {
             "date": str(res["date"].date()),
             "regime_ok": bool(res["regime_ok"]),
+            "regime_by_ticker": res.get("regime_by_ticker", {}),
+            "cash_annual_rate": res.get("cash_annual_rate", 0.05),
             "total_universe": len(records),
             "ranked_count": ranked_count,
             "qualified_count": qualified_count,
@@ -142,7 +143,8 @@ def api_history(ticker: str, timeframe: str = "daily") -> Dict[str, Any]:
             "timeframe": tf,
             "dates": [d.strftime("%Y-%m-%d") for d in sub.index],
             "close": sub["Close"].tolist(),
-            "sma_150": sub["sma_150"].tolist(),
+            "sma_50": sub["sma_50"].tolist(),
+            "sma_150": sub["sma_150"].tolist(),  # legacy chart field
             "sma_200": sub["sma_200"].tolist(),
             "high_52w": sub["high_52w"].tolist(),
             "atr_14": sub["ATR14"].tolist()
@@ -187,8 +189,12 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
         etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
         aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+        regime_dfs = download_regime_benchmarks(
+            universe_df, cfg.regime, cfg.data.benchmark, bench_df,
+            start=cfg.data.start_date, cache_mgr=cache_mgr
+        )
 
-        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
         results = engine.run()
 
         bench_sub = bench_df.loc[results["equity_df"].index]["Close"]
@@ -198,7 +204,8 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
             equity_df=results["equity_df"],
             trades_df=results["trades_df"],
             benchmark_equity=bench_equity,
-            starting_capital=cfg.backtest.initial_capital
+            starting_capital=cfg.backtest.initial_capital,
+            rf_annual=cfg.data.cash_annual_rate
         )
 
         eq_records = results["equity_df"].reset_index()
@@ -217,7 +224,7 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         clean_equity = _clean_json_floats(eq_records[["date", "equity", "cash", "positions_val", "bench_equity"]].to_dict(orient="records"))
 
         # Save baseline to logs
-        baseline_id = "baseline_v1_run"
+        baseline_id = "baseline_v2_run"
         w_dict = {
             "m1": cfg.ranking.weights.m1 if hasattr(cfg.ranking.weights, "m1") else cfg.ranking.weights["m1"],
             "m3": cfg.ranking.weights.m3 if hasattr(cfg.ranking.weights, "m3") else cfg.ranking.weights["m3"],
@@ -226,13 +233,14 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         }
         if not get_backtest_run(baseline_id):
             save_backtest_run(
-                name="Baseline Strategy (Build Spec v1)",
+                name="Baseline Strategy (Trade Rules v2)",
                 parameters={
+                    "trade_rules_version": "v2",
                     "weights": w_dict,
                     "skip_recent_days": cfg.ranking.skip_recent_days,
                     "volatility_adjust": cfg.ranking.volatility_adjust,
                     "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
-                    "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
+                    "trailing_stop": "Close below ratcheting SMA50",
                     "exit_rank": cfg.exits.rank_exit.exit_rank,
                     "start_date": cfg.backtest.start
                 },
@@ -244,6 +252,7 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
 
         response_payload = {
             "run_id": baseline_id,
+            "strategy_version": "v2",
             "metrics": clean_metrics,
             "equity_curve": clean_equity,
             "trades": clean_trades
@@ -272,8 +281,8 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         cfg.ranking.volatility_adjust = bool(payload.volatility_adjust)
         cfg.exits.initial_stop.mode = "percent"
         cfg.exits.initial_stop.percent = float(payload.initial_stop_pct)
-        cfg.exits.trailing_stop.mode = "percent"
-        cfg.exits.trailing_stop.percent = float(payload.trailing_stop_pct)
+        cfg.exits.trailing_stop.mode = "sma"
+        cfg.exits.trailing_stop.ma_days = 50
         cfg.exits.rank_exit.exit_rank = int(payload.exit_rank)
         if payload.start_date:
             cfg.backtest.start = payload.start_date
@@ -284,8 +293,12 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
         etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
         aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+        regime_dfs = download_regime_benchmarks(
+            universe_df, cfg.regime, cfg.data.benchmark, bench_df,
+            start=cfg.data.start_date, cache_mgr=cache_mgr
+        )
 
-        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
         results = engine.run()
 
         bench_sub = bench_df.loc[results["equity_df"].index]["Close"]
@@ -295,7 +308,8 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
             equity_df=results["equity_df"],
             trades_df=results["trades_df"],
             benchmark_equity=bench_equity,
-            starting_capital=cfg.backtest.initial_capital
+            starting_capital=cfg.backtest.initial_capital,
+            rf_annual=cfg.data.cash_annual_rate
         )
 
         eq_records = results["equity_df"].reset_index()
@@ -318,11 +332,12 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         run_id = save_backtest_run(
             name=run_name,
             parameters={
-                "weights": cfg.ranking.weights,
+                "trade_rules_version": "v2",
+                "weights": cfg.ranking.weights.model_dump(),
                 "skip_recent_days": cfg.ranking.skip_recent_days,
                 "volatility_adjust": cfg.ranking.volatility_adjust,
                 "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
-                "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
+                "trailing_stop": "Close below ratcheting SMA50",
                 "exit_rank": cfg.exits.rank_exit.exit_rank,
                 "start_date": cfg.backtest.start
             },
@@ -333,6 +348,7 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
 
         return {
             "run_id": run_id,
+            "strategy_version": "v2",
             "name": run_name,
             "metrics": clean_metrics,
             "equity_curve": clean_equity,

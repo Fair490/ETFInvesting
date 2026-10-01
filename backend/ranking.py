@@ -1,5 +1,5 @@
 """
-Ranking logic: eligibility checks, raw momentum scores, volatility-adjusted scores, and ranking.
+Ranking logic: data eligibility, raw v2 momentum score, and deterministic ranks.
 """
 
 from typing import Dict
@@ -17,19 +17,15 @@ def compute_raw_score(
     r_12m: float,
     weights: Dict[str, float]
 ) -> float:
-    """
-    Computes raw weighted momentum score:
-    raw = w1 * R_1m + w3 * R_3m + w6 * R_6m + w12 * R_12m
-    """
+    """Compute the weighted arithmetic momentum score from decimal returns."""
     w1 = weights.get("m1", 0.10)
     w3 = weights.get("m3", 0.40)
     w6 = weights.get("m6", 0.30)
     w12 = weights.get("m12", 0.20)
-
-    if any(np.isnan([r_1m, r_3m, r_6m, r_12m])):
+    returns = np.asarray([r_1m, r_3m, r_6m, r_12m], dtype=float)
+    if not np.isfinite(returns).all():
         return np.nan
-
-    return w1 * r_1m + w3 * r_3m + w6 * r_6m + w12 * r_12m
+    return float(w1 * r_1m + w3 * r_3m + w6 * r_6m + w12 * r_12m)
 
 
 def rank_universe_on_date(
@@ -41,23 +37,19 @@ def rank_universe_on_date(
     min_adtv_inr: float = 10000000.0
 ) -> pd.DataFrame:
     """
-    Computes ranking across universe on a given date t:
-    1. Eligibility check: enough history and adtv_63 >= min_adtv_inr.
-    2. Raw score = w1*R_1m + w3*R_3m + w6*R_6m + w12*R_12m.
-    3. Score = raw / vol_6m if volatility_adjust else raw.
-    4. Rank 1 = highest score. Ties broken by higher R_6m.
+    Rank enabled, eligible ETFs by finite momentum score on a given date.
+
+    Eligibility requires the configured history and full 63-session ADTV window.
+    Cash-parking entries are excluded. Rank 1 is the highest score; equal scores
+    are resolved by higher R_6m, then stable universe order.
     """
     rows = []
-    if hasattr(ranking_cfg.weights, "model_dump"):
-        weights = ranking_cfg.weights.model_dump()
-    elif hasattr(ranking_cfg.weights, "__dict__"):
-        weights = ranking_cfg.weights.__dict__
-    else:
-        weights = dict(ranking_cfg.weights)
+    weights = ranking_cfg.weights.model_dump()
 
     for _, u_row in universe_df.iterrows():
-        ticker = u_row["ticker"]
-        enabled = int(u_row.get("enabled", 1)) == 1
+        ticker = str(u_row["ticker"])
+        enabled_value = u_row.get("enabled", 1)
+        enabled = bool(pd.notna(enabled_value) and int(enabled_value) == 1)
         asset_class = u_row.get("asset_class", "equity_sectoral")
         theme = u_row.get("theme", "general")
         name = u_row.get("name", ticker)
@@ -78,8 +70,13 @@ def rank_universe_on_date(
             })
             continue
 
-        loc = df.index.get_loc(date)
-        history_len = loc + 1 if isinstance(loc, int) else len(df.loc[:date])
+        if "valid_close" in df.columns:
+            history_valid = df.loc[:date, "valid_close"].fillna(False).astype(bool)
+        elif "Close" in df.columns:
+            history_valid = df.loc[:date, "Close"].notna()
+        else:
+            history_valid = pd.Series(dtype=bool)
+        history_len = int(history_valid.sum())
         row_t = df.loc[date]
 
         r1 = float(row_t.get("R_1m", np.nan))
@@ -87,13 +84,11 @@ def rank_universe_on_date(
         r6 = float(row_t.get("R_6m", np.nan))
         r12 = float(row_t.get("R_12m", np.nan))
         vol = float(row_t.get("vol_6m", np.nan))
-        adtv = float(row_t.get("adtv_63", 0.0))
+        adtv = float(row_t.get("adtv_63", np.nan))
 
-        # Eligibility check
         eligible = True
         reason = None
-
-        if ticker == "LIQUIDBEES.NS" or theme == "cash" or asset_class == "debt_cash" and ticker.startswith("LIQUID"):
+        if ticker == "LIQUIDBEES.NS" or str(theme).strip().lower() == "cash":
             eligible = False
             reason = "cash_parking_instrument"
         elif not enabled:
@@ -102,19 +97,21 @@ def rank_universe_on_date(
         elif history_len < min_history_days:
             eligible = False
             reason = f"insufficient_history ({history_len} < {min_history_days})"
-        elif np.isnan(adtv) or adtv < min_adtv_inr:
+        elif not np.isfinite(adtv) or adtv < min_adtv_inr:
             eligible = False
-            reason = f"low_adtv ({adtv:,.0f} < {min_adtv_inr:,.0f})"
-        elif any(np.isnan([r1, r3, r6, r12])):
+            shown_adtv = adtv if np.isfinite(adtv) else 0.0
+            reason = f"low_adtv ({shown_adtv:,.0f} < {min_adtv_inr:,.0f})"
+        elif not np.isfinite([r1, r3, r6, r12]).all():
             eligible = False
-            reason = "nan_returns"
+            reason = "non_finite_returns"
 
         raw = compute_raw_score(r1, r3, r6, r12, weights)
-
         if ranking_cfg.volatility_adjust:
-            score = raw / vol if (vol and not np.isnan(vol) and vol > 1e-6) else np.nan
+            score = raw / vol if np.isfinite(vol) and vol > 1e-6 else np.nan
         else:
             score = raw
+        if not np.isfinite(score):
+            score = np.nan
 
         rows.append({
             "ticker": ticker,
@@ -136,17 +133,19 @@ def rank_universe_on_date(
         })
 
     res_df = pd.DataFrame(rows)
+    if res_df.empty:
+        return res_df
 
-    # Rank eligible ETFs
-    eligible_mask = res_df["eligible"] & res_df["score"].notna()
+    # Only finite eligible scores receive sequential integer ranks 1…N.
+    score_values = pd.to_numeric(res_df["score"], errors="coerce")
+    eligible_mask = res_df["eligible"].astype(bool) & np.isfinite(score_values)
     if eligible_mask.any():
         sub = res_df.loc[eligible_mask].copy()
-        # Rank 1 = highest score. Ties broken by higher R_6m
-        sub.sort_values(by=["score", "R_6m"], ascending=[False, False], inplace=True)
-        sub["rank"] = range(1, len(sub) + 1)
+        sub.sort_values(by=["score", "R_6m"], ascending=[False, False], kind="mergesort", inplace=True)
+        sub["rank"] = np.arange(1, len(sub) + 1, dtype=int)
         res_df.loc[sub.index, "rank"] = sub["rank"]
 
-    # Final order: eligible ranked first, then ineligible
-    res_df.sort_values(by=["rank", "score"], ascending=[True, False], na_position="last", inplace=True)
+    res_df.sort_values(by=["rank", "score"], ascending=[True, False], na_position="last", kind="mergesort", inplace=True)
     res_df.reset_index(drop=True, inplace=True)
+    res_df["rank"] = res_df["rank"].astype("Int64")
     return res_df
