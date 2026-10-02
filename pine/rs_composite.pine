@@ -1,4 +1,5 @@
-// Raw composite only — the 1–99 percentile needs the full universe and is produced by the Python/DuckDB engine.
+// Historical/experimental indicator only — it does not implement active NSE ETF Momentum Rotation v1.0 rules.
+// Raw composite only — the 1–99 percentile needs the full universe and was produced by the former Python/DuckDB design.
 //@version=5
 indicator("RS ETF Composite & Mansfield RS", overlay=false, precision=2)
 

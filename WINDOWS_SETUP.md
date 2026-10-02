@@ -1,212 +1,129 @@
-# Windows 11 Step-by-Step Setup Guide: ETF Momentum System v2
+# Windows 11 Setup — NSE ETF Momentum Rotation v1.0
 
-This guide walks you through setting up and running the **ETF Momentum Scanner + Backtester (Trade Rules v2)** with separated **Backend** (Python / FastAPI) and **Frontend** (Vite / Modern Web Dashboard) on a Windows 11 machine. The active defaults and entry/exit rules are documented in [Trade Rules v2](info/Trade_Rules_v2.md).
+This guide sets up the Python/FastAPI strategy backend and Vite dashboard. The active rules are documented in [`info/Trade_Rules_v1.0.md`](info/Trade_Rules_v1.0.md); the previous rule versions are retained only for historical reference.
 
----
+## 1. Prerequisites
 
-## 1. Prerequisites Checklist
+Install the following for Windows 11:
 
-Before starting, ensure you have the following installed on Windows 11:
+- Python 3.11 or 3.12 (64-bit); enable **Add Python to PATH**.
+- Node.js 20.19+ or a current supported LTS release (with npm).
+- Git for Windows.
 
-### A. Python 3.11 or 3.12 (64-bit)
-1. Download from python.org: [Python Windows Installer](https://www.python.org/downloads/windows/).
-2. **Crucial:** In the installer, check:  
-   ☑ **"Add python.exe to PATH"**
-3. Verify in PowerShell:
-   ```powershell
-   python --version
-   pip --version
-   ```
-
-### B. Node.js & npm (v20.19+, v22.12+, or a current v24 release)
-1. Download from nodejs.org: [Node.js LTS Windows Installer](https://nodejs.org/).
-2. Verify in PowerShell:
-   ```powershell
-   node -v
-   npm -v
-   ```
-
-### C. Git for Windows
-1. Download from [Git for Windows](https://git-scm.com/download/win).
-2. Verify:
-   ```powershell
-   git --version
-   ```
-
----
-
-## 2. Clone the Repository & Directory Setup
-
-Open **Windows Terminal** (PowerShell) and navigate to your workspace folder:
+Verify in PowerShell:
 
 ```powershell
-# Navigate to your workspace
-cd C:\Projects
+python --version
+node --version
+npm --version
+git --version
+```
 
-# Clone repository
+## 2. Clone and install
+
+```powershell
+cd C:\Projects
 git clone https://github.com/Fair490/ETFInvesting.git
 cd ETFInvesting
-```
 
----
-
-## 3. Backend Setup & Virtual Environment
-
-Set up the Python virtual environment and install backend dependencies:
-
-```powershell
-# Create the virtual environment
 python -m venv .venv
-
-# If PowerShell blocks script execution, bypass policy for this session:
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-
-# Activate the virtual environment
 .\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 
-# Upgrade pip and install required backend packages
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
----
-
-## 4. Frontend Setup
-
-Install frontend dependencies using npm:
-
-```powershell
-# Install locked frontend packages (Vite, Chart.js, Lucide)
 cd frontend
 npm ci
 cd ..
 ```
 
----
+## 3. Verify the installation
 
-## 5. Verify the Test Suite (Pytest)
-
-Run the complete unit and acceptance test suite to ensure everything is working correctly:
+Run the full test suite from the repository root, then build the frontend from its own directory:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests/ -v
-```
-*Expected: all collected tests pass.*
-
----
-
-## 6. How to Run the Application
-
-You will run the application in two terminal tabs: one for the backend API server and one for the frontend UI dev server.
-
-### Terminal 1: Start the Backend Server
-From the project root (`C:\Projects\ETFInvesting`):
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
-```
-
-- **Backend API:** `http://127.0.0.1:8000`
-- **Swagger Interactive API Docs:** `http://127.0.0.1:8000/docs`
-- **Health Check:** `http://127.0.0.1:8000/api/health`
-
----
-
-### Terminal 2: Start the Frontend UI Server
-Open a second PowerShell tab in the project root:
-
-```powershell
-# Start Vite frontend dev server:
 cd frontend
-npm run dev
-
-# (Alternatively, you can run directly from root):
-npm run dev
+npm run build
+cd ..
 ```
 
-- **Web Dashboard:** 👉 **`http://localhost:5173`**
-- The frontend will automatically connect to your backend on port 8000 via Vite's proxy.
+## 4. Start the application
 
----
+Use two PowerShell terminals from the repository root.
 
-## 7. Key Features & How to Use the UI
+### Terminal 1 — API
 
-### Tab 1: Momentum Rankings (Scanner)
-- Displays latest rankings of the 34 NSE ETFs.
-- **Cash reserve:** `LIQUIDBEES.NS` and cash-theme entries are excluded from ranking. Idle cash is modeled with a 5% annual proxy, compounded by 5%/252 each Nifty 500 session; the engine does not simulate LIQUIDBEES share trades.
-- **Multi-Timeframe Chart Modal:** Click any ETF row to inspect price action with **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes with SMA50, SMA200, and 52-week-high indicators.
-
-### Tab 2: Backtest Engine
-- Evaluates the strategy over a 3 to 5 year history (`2021-01-01` to current date).
-- **Exit Rules:**
-  - **Exit 1:** Position falls out of the top 6 at monthly rebalance (`exit_rank: 6`).
-  - **Exit 2:** 10% hard stop from the entry fill, triggered when the close is at or below the stop.
-  - **Exit 3:** Close below the ratcheting SMA50 trailing threshold.
-  - Monthly rebalances occur on the final Nifty 500 session; close signals fill next session open.
-- Automatically saves run logs to `output/backtests/`.
-
-### Tab 3: Custom Strategy Tester (Weightage Playground)
-- Interactively test different momentum lookback weights ($w_{1m}, w_{3m}, w_{6m}, w_{12m}$) using real-time sliders.
-- Choose between built-in presets (*Default*, *Equal Weight*, *Intermediate Trend*, *Short-Term*, *Long-Term*) or create custom setups.
-- Adjust the initial hard-stop %, monthly exit rank, optional volatility adjustment, and 0/5-session momentum lag. The v2 SMA50 trailing stop remains fixed.
-- Click **"Run Custom Simulation"** to instantly execute an event-driven backtest, inspect the equity curve, and automatically save the run artifact.
-
-### Tab 4: Compare Logs
-- Loads all saved backtest run artifacts from `output/backtests/`.
-- **Multi-Run Equity Overlay:** Select any combination of runs to plot their equity curves simultaneously over the Benchmark Nifty 500 curve.
-- **Performance Bar Chart:** Side-by-side comparison of CAGR, Max Drawdown, and Sharpe Ratio.
-- **Comparison Table:** Full metrics table with run name, weights, risk stops, CAGR, Sharpe, Win Rate, and Total Trades.
-
-### Tab 5: Parameter Sweeps
-- Evaluates configured sensitivity experiments around weights, lag, volatility adjustment, hard stop, rank exit, regime, positions, and sizing.
-
----
-
-## 8. Direct Command-Line Tools (CLI)
-
-You can also run all quantitative engines directly from the terminal without the web server:
-
-### A. Run Daily Scanner
 ```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir backend
+```
+
+The local API docs are at `http://127.0.0.1:8000/docs`; the health route is `/api/health`.
+
+### Terminal 2 — dashboard
+
+```powershell
+cd frontend
+npm run dev -- --host 0.0.0.0
+```
+
+Open the Vite URL printed in the terminal (usually `http://localhost:5173`). The dashboard calls relative `/api/*` URLs and Vite proxies them to the backend on port 8000.
+
+## 5. Dashboard and active strategy
+
+The existing dashboard layout and interactions are retained. The scanner shows weekly ranks, mapped regimes, and next-open action suggestions. ETF rows open daily/weekly/monthly/yearly charts with SMA30W, Supertrend, and 52-week-high overlays. The backtest shows strategy and Nifty 500 equity, drawdown overlays, rolling 12-month excess returns, trade history, benchmark-relative metrics, and yearly returns.
+
+The main v1.0 mechanics are:
+
+- Monthly selection of the most liquid ETF per configured index; 252 valid closes and ₹1 crore 63-session ADTV minimum; LIQUIDBEES excluded from ranking.
+- 21/63/126/252-session returns divided by 126-session annualized volatility; cross-sectional z-scores weighted 10/40/40/10.
+- Weekly entry only after the completed week: close above rising SMA30W and at least 80% of the 52-week high. Mapped 200DMA regimes require two consecutive closes; regime-off blocks entries only. Gold/silver have no equity regime gate.
+- Top five positions; rank exit when rank is worse than 10; daily close below ATR14 × 3 Supertrend or weekly close below SMA30W.
+- Risk budget of 2% of current equity per trade, 30% max ETF weight, 50% default bucket caps, 40% precious-metals cap, and weekly trims above 30% toward 25%.
+- Idle capital as LIQUIDBEES units where data is available, with a 2.5% settlement buffer. Next-session open fills use 0.2% adverse slippage per side.
+
+The benchmark is Nifty 500 (`^CRSLDX`). The configured series is currently a **price index** rather than TRI; dividends are therefore not included. The historical fill model assumes full next-open execution and does not model iNAV-based limits or non-fills.
+
+### Dashboard tabs
+
+1. **Momentum Rankings:** all 34 universe rows, technical qualification, mapped regime state, liquidity screen date, and entry/exit action sheet.
+2. **Backtest Engine:** baseline rule set, benchmark-relative performance, equity and drawdown overlays, rolling excess returns, and trade logs.
+3. **Custom Strategy Tester:** change cross-sectional momentum weights and rank-exit threshold; other v1.0 rules remain fixed.
+4. **Compare Logs:** load saved runs and overlay equity curves.
+5. **Parameter Sweeps:** sensitivity tests around weights, risk budget, rank exit, slippage, and position count.
+6. **Architecture & Guide:** server commands and core strategy information.
+
+## 6. CLI tools
+
+From the repository root:
+
+```powershell
+# Weekly scanner and CSV/Markdown action sheet
 .\.venv\Scripts\python.exe -m backend.scanner --config config/strategy_v1.yaml
-```
-- Fetches latest market prices.
-- Computes the raw weighted momentum score and ranks enabled, eligible ETFs.
-- Evaluates four entry filters and the appropriate mapped market regime (Nifty 500, Nasdaq, Hang Seng, or S&P 500 fallback).
-- Displays colored terminal tables and saves output to `output/scan_YYYY-MM-DD.md` and `.csv`.
 
-### B. Run Backtester Simulation
-```powershell
-.\.venv\Scripts\python.exe -m backend.backtest --config config/strategy_v1.yaml --start 2021-01-01
-```
-- Runs daily event-loop backtester with zero lookahead bias over 3–5 years.
-- Generates equity curves, closed trades log, metrics JSON, and summary markdown in `output/backtest_<run_id>/`.
+# Historical backtest (configured period starts 2021-01-01)
+.\.venv\Scripts\python.exe -m backend.backtest --config config/strategy_v1.yaml
 
-### C. Run Parameter Sweeps
-```powershell
+# Rule sensitivity experiments
 .\.venv\Scripts\python.exe -m backend.sweep
 ```
-- Replays parameter variations across weights, 0/5-session skips, volatility adjustment, initial hard stops, rank exits, regime, max positions, and sizing schemes.
-- Writes full comparison matrix to `output/sweeps/<sweep_id>/results.csv`.
 
----
+Generated scans, reports, cache files, and backtest logs are local runtime artifacts under `output/` and `data/`.
 
-## 9. Windows Troubleshooting & FAQ
+## 7. Troubleshooting
 
-### Issue: "running scripts is disabled on this system"
-**Cause:** Windows PowerShell execution policy defaults to Restricted.  
-**Fix:** Run this before activating `.venv`:
+### PowerShell script execution is blocked
+
+Run this once in the current terminal before activating the virtual environment:
+
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-### Issue: Port 8000 is already in use
-**Cause:** Another application is occupying port 8000.  
-**Fix:** Start the backend on another port (e.g. 8001):
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload --reload-dir backend
-```
-*(Update `target: 'http://127.0.0.1:8001'` in `frontend/vite.config.js`).*
+### Port 8000 is occupied
 
-### Issue: Offline Execution / Yahoo Finance Rate Limiting
-The data layer automatically caches all downloaded data into `data/cache.duckdb`. If offline, the system seamlessly falls back to pre-packaged historical datasets in `data/fallback/`.
+Stop the other process or use another backend port, then update `server.proxy.target` in `frontend/vite.config.js` to match. Restart Vite after changing the proxy target.
+
+### Data appears empty or stale
+
+The application downloads market data through Yahoo Finance and keeps local DuckDB cache data in `data/cache.duckdb`. Verify network access and the configured symbols in `config/universe.csv`; the system can use cached data when a download is unavailable. The benchmark history is also used as the common backtest trading calendar.

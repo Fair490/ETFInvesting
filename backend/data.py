@@ -3,7 +3,6 @@ Data layer: download, incremental cache, validation, and alignment.
 """
 
 import logging
-from pathlib import Path
 import threading
 import time
 from datetime import datetime
@@ -382,35 +381,30 @@ def download_regime_benchmarks(
     cache_mgr: Optional[CacheManager] = None,
     max_ffill: int = 3
 ) -> Dict[str, pd.DataFrame]:
-    """Load each benchmark needed by enabled in-scope ETFs and align to Nifty sessions."""
+    """Load each row-mapped regime index on its native market-session calendar."""
     if not regime_cfg.enabled:
         return {}
 
-    from .filters import regime_benchmark_symbol
+    from .filters import row_regime_symbol
+    from .universe import normalize_universe_df
 
+    normalized = normalize_universe_df(universe_df)
     symbols = {calendar_symbol}
-    # Keep the configured primary regime index available for the scanner summary.
     if regime_cfg.index:
         symbols.add(regime_cfg.index)
-    for _, row in universe_df.iterrows():
-        enabled_value = row.get("enabled", 1)
-        if pd.isna(enabled_value) or int(enabled_value) != 1:
+    for _, row in normalized.iterrows():
+        if pd.isna(row.get("enabled", 1)) or int(row.get("enabled", 1)) != 1:
             continue
-        symbol = regime_benchmark_symbol(
-            row.get("asset_class", "equity_sectoral"),
-            row.get("theme", "general"),
-            regime_cfg
-        )
+        symbol = row_regime_symbol(row, regime_cfg)
         if symbol:
             symbols.add(symbol)
 
+    # Keep each index on its own native session calendar. This preserves real
+    # consecutive closes for the regime confirmation and avoids counting
+    # forward-filled foreign-market holidays as actual closes.
     raw_frames: Dict[str, pd.DataFrame] = {}
     for symbol in sorted(symbols):
-        if symbol == calendar_symbol:
-            frame = calendar_df
-        else:
-            frame = download_ticker(symbol, start=start, cache_mgr=cache_mgr)
+        frame = calendar_df if symbol == calendar_symbol else download_ticker(symbol, start=start, cache_mgr=cache_mgr)
         if frame is not None and not frame.empty:
             raw_frames[symbol] = frame
-
-    return align_universe(raw_frames, calendar_df, max_ffill=max_ffill)
+    return raw_frames

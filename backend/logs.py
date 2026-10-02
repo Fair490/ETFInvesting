@@ -2,11 +2,11 @@
 Persistence and management of backtest run logs in output/backtests/
 """
 
-from datetime import datetime
 import json
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-import uuid
 
 from .config import resolve_path
 

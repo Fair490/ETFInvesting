@@ -1,8 +1,8 @@
-# ETF Momentum Strategy — Trade Rules v2
+# ETF Momentum Strategy — Trade Rules v2 (Historical)
 
-**Status:** Current strategy specification; v2 supersedes v1 for all active defaults and implementations. The historical v1 document is retained at [`Trade_Rules_v1.md`](Trade_Rules_v1.md).
+> **Superseded.** This document records the former v2 strategy for historical reference only. The active rules are [NSE ETF Momentum Rotation v1.0](Trade_Rules_v1.0.md); it replaces the v2 defaults in the backend, scanner, API, backtester, and dashboard.
 
-**Implementation/configuration:** `backend/` and `config/strategy_v1.yaml`. The YAML filename remains unchanged for compatibility, but its defaults now represent v2.
+The legacy filename `config/strategy_v1.yaml` now contains v1.0 defaults. Nothing in this document is authoritative for the current implementation.
 
 ## 1. Strategy and data calendar
 

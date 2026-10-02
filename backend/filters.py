@@ -1,6 +1,4 @@
-"""
-V2 entry qualification and benchmark-regime filters.
-"""
+"""Weekly entry filters and confirmed multi-market regime checks."""
 
 from typing import Any, Dict, Optional, Tuple
 
@@ -8,108 +6,106 @@ import numpy as np
 import pandas as pd
 
 from .config import FiltersConfig, RegimeConfig
+from .universe import resolve_regime_symbol
 
 
-def evaluate_etf_filters(
-    row_t: pd.Series,
-    filters_cfg: FiltersConfig
-) -> Dict[str, Any]:
-    """Evaluate the four v2 entry filters and return each result plus ``qualified``."""
-    close = float(row_t.get("Close", np.nan))
-    sma_50 = float(row_t.get("sma_50", np.nan))
-    sma_200 = float(row_t.get("sma_200", np.nan))
-    dist_from_high = float(row_t.get("dist_from_high", np.nan))
-    r_6m = float(row_t.get("R_6m", np.nan))
+def evaluate_etf_filters(row_t: pd.Series, filters_cfg: FiltersConfig) -> Dict[str, Any]:
+    """Evaluate the rising-30W trend and 20%-from-high entry filters."""
+    weekly_close = float(row_t.get("weekly_close", row_t.get("Close", np.nan)))
+    sma_30w = float(row_t.get("sma_30w", np.nan))
+    sma_30w_4w_ago = float(row_t.get("sma_30w_4w_ago", np.nan))
+    high_52w = float(row_t.get("high_52w", np.nan))
 
-    checks: Dict[str, bool] = {}
-
-    if filters_cfg.above_sma50.enabled:
-        checks["above_sma50"] = bool(np.isfinite(close) and np.isfinite(sma_50) and close > sma_50)
-    else:
-        checks["above_sma50"] = True
-
-    if filters_cfg.sma50_above_sma200.enabled:
-        checks["sma50_above_sma200"] = bool(np.isfinite(sma_50) and np.isfinite(sma_200) and sma_50 > sma_200)
-    else:
-        checks["sma50_above_sma200"] = True
-
-    if filters_cfg.near_52w_high.enabled:
-        max_dist = filters_cfg.near_52w_high.max_distance
-        if max_dist is None:
-            max_dist = 0.25
-        checks["near_52w_high"] = bool(np.isfinite(dist_from_high) and dist_from_high <= max_dist)
-    else:
-        checks["near_52w_high"] = True
-
-    if filters_cfg.positive_6m_return.enabled:
-        checks["positive_6m_return"] = bool(np.isfinite(r_6m) and r_6m > 0.0)
-    else:
-        checks["positive_6m_return"] = True
-
-    checks["qualified"] = all(checks.values())
-    return checks
+    above = (
+        bool(np.isfinite(weekly_close) and np.isfinite(sma_30w) and weekly_close > sma_30w)
+        if filters_cfg.weekly_close_above_sma30w.enabled else True
+    )
+    rising = (
+        bool(np.isfinite(sma_30w) and np.isfinite(sma_30w_4w_ago) and sma_30w > sma_30w_4w_ago)
+        if filters_cfg.sma30w_rising.enabled else True
+    )
+    max_distance = filters_cfg.near_52w_high.max_distance
+    if max_distance is None:
+        max_distance = 0.20
+    near_high = (
+        bool(np.isfinite(weekly_close) and np.isfinite(high_52w) and high_52w > 0 and weekly_close >= (1.0 - max_distance) * high_52w)
+        if filters_cfg.near_52w_high.enabled else True
+    )
+    return {
+        "weekly_close_above_sma30w": above,
+        "sma30w_rising": rising,
+        "near_52w_high": near_high,
+        "qualified": bool(above and rising and near_high),
+    }
 
 
-def regime_benchmark_symbol(
-    asset_class: str,
-    theme: Optional[str],
-    regime_cfg: RegimeConfig
-) -> Optional[str]:
-    """Resolve the index used for an ETF's entry-regime check; exempt classes return None."""
+def regime_benchmark_symbol(asset_class: str, theme: Optional[str], regime_cfg: RegimeConfig) -> Optional[str]:
+    """Compatibility resolver for callers without a universe row."""
     if not regime_cfg.enabled:
         return None
-
-    asset_class = str(asset_class or "").strip().lower()
-    applies_to = {str(value).strip().lower() for value in regime_cfg.applies_to}
-    if asset_class not in applies_to:
-        return None
-
+    asset_class_key = str(asset_class or "").strip().lower()
     theme_key = str(theme or "").strip().lower()
-    theme_map = {str(key).strip().lower(): value for key, value in regime_cfg.benchmarks_by_theme.items()}
-    class_map = {str(key).strip().lower(): value for key, value in regime_cfg.benchmarks_by_asset_class.items()}
-
-    if theme_key in theme_map:
-        return theme_map[theme_key]
-    if asset_class in class_map:
-        return class_map[asset_class]
-    return regime_cfg.fallback_index or regime_cfg.index
+    if asset_class_key in {"commodity", "cash", "debt", "debt_cash"}:
+        return None
+    if "nasdaq" in theme_key:
+        return "^NDX"
+    if "hang" in theme_key:
+        return "^HSI"
+    if asset_class_key in {"intl_equity", "international"}:
+        return None
+    return regime_cfg.index or "^CRSLDX"
 
 
 def check_regime(
     date: pd.Timestamp,
-    benchmark_df: pd.DataFrame,
-    regime_cfg: RegimeConfig
+    benchmark_df: Optional[pd.DataFrame],
+    regime_cfg: RegimeConfig,
 ) -> Tuple[bool, float, float]:
-    """
-    Checks ``benchmark close > its 200-session SMA``.
-
-    Missing prices or an unavailable full moving average are treated as not in
-    regime (fail closed), rather than allowing a new purchase without a check.
-    Returns ``(regime_ok, close, sma)``.
-    """
+    """Require the last N real native-session closes to each exceed their 200DMA."""
     if not regime_cfg.enabled:
         return True, 0.0, 0.0
-
-    if benchmark_df is None or benchmark_df.empty or date not in benchmark_df.index or "Close" not in benchmark_df:
+    if benchmark_df is None or benchmark_df.empty or "Close" not in benchmark_df:
         return False, np.nan, np.nan
 
-    close_series = pd.to_numeric(benchmark_df["Close"], errors="coerce")
-    sma_series = close_series.rolling(regime_cfg.ma_days, min_periods=regime_cfg.ma_days).mean()
-    bench_close = float(close_series.loc[date])
-    bench_sma = float(sma_series.loc[date])
+    eligible = benchmark_df.loc[benchmark_df.index <= pd.Timestamp(date)].sort_index().copy()
+    if eligible.empty:
+        return False, np.nan, np.nan
+    raw_close = pd.to_numeric(eligible["Close"], errors="coerce")
+    valid = raw_close.notna()
+    if "valid_close" in eligible:
+        valid &= eligible["valid_close"].fillna(False).astype(bool)
+    close = raw_close.loc[valid]
+    if close.empty:
+        return False, np.nan, np.nan
 
-    if not np.isfinite(bench_close) or not np.isfinite(bench_sma):
-        return False, bench_close, bench_sma
-    return bool(bench_close > bench_sma), bench_close, bench_sma
+    sma = close.rolling(regime_cfg.ma_days, min_periods=regime_cfg.ma_days).mean()
+    required = max(1, int(regime_cfg.confirm_closes))
+    recent_rows = eligible.tail(required)
+    recent_close = raw_close.reindex(recent_rows.index)
+    recent_valid = valid.reindex(recent_rows.index).fillna(False)
+    recent_sma = sma.reindex(recent_rows.index)
+    last_close = float(raw_close.iloc[-1]) if np.isfinite(raw_close.iloc[-1]) else np.nan
+    last_sma = float(sma.reindex([eligible.index[-1]]).iloc[0]) if eligible.index[-1] in sma.index else np.nan
+
+    # A missing/invalid session in the confirmation window breaks consecutiveness;
+    # do not skip over it and accidentally combine non-adjacent closes.
+    if len(recent_rows) < required or not recent_valid.all():
+        return False, last_close, last_sma
+    if not np.isfinite(recent_sma.to_numpy(dtype=float)).all():
+        return False, last_close, last_sma
+    is_above = recent_close.to_numpy(dtype=float) > recent_sma.to_numpy(dtype=float)
+    return bool(is_above.all()), last_close, last_sma
 
 
-def is_entry_allowed_by_regime(
-    asset_class: str,
-    regime_ok: bool,
-    regime_cfg: RegimeConfig
-) -> bool:
-    """Legacy convenience check for a single, already-resolved regime flag."""
+def is_entry_allowed_by_regime(asset_class: str, regime_ok: bool, regime_cfg: RegimeConfig) -> bool:
+    """Legacy helper; regime-off never blocks exempt classes or forces an exit."""
     if not regime_cfg.enabled or regime_ok:
         return True
-    applies_to = {str(value).strip().lower() for value in regime_cfg.applies_to}
-    return str(asset_class).strip().lower() not in applies_to
+    return str(asset_class or "").strip().lower() not in {"equity_sectoral", "equity_broad", "intl_equity", "us_equity"}
+
+
+def row_regime_symbol(row: Any, regime_cfg: RegimeConfig) -> Optional[str]:
+    """Resolve the configured per-ETF benchmark, honoring explicit ``none`` rows."""
+    if not regime_cfg.enabled:
+        return None
+    return resolve_regime_symbol(row)

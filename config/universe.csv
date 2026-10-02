@@ -1,35 +1,35 @@
-ticker,name,asset_class,theme,enabled
-GOLDBEES.NS,Nippon Gold ETF,commodity,gold,1
-SILVERBEES.NS,Nippon Silver ETF,commodity,silver,1
-BANKBEES.NS,Nippon Nifty Bank ETF,equity_sectoral,banking,1
-PSUBNKBEES.NS,Nippon PSU Bank ETF,equity_sectoral,banking,1
-PVTBANIETF.NS,ICICI Pru Private Bank ETF,equity_sectoral,banking,1
-ITBEES.NS,Nippon Nifty IT ETF,equity_sectoral,it,1
-PHARMABEES.NS,Nippon Pharma ETF,equity_sectoral,pharma,1
-AUTOBEES.NS,Nippon Auto ETF,equity_sectoral,auto,1
-FMCGIETF.NS,ICICI Pru FMCG ETF,equity_sectoral,fmcg,1
-METALIETF.NS,ICICI Pru Metal ETF,equity_sectoral,metals,1
-OILIETF.NS,ICICI Pru Oil & Gas ETF,equity_sectoral,oil_gas,1
-GROWWPOWER.NS,Groww Power ETF,equity_sectoral,power,1
-INFRABEES.NS,Nippon Infra ETF,equity_sectoral,infra,1
-MOREALTY.NS,Motilal Oswal Realty ETF,equity_sectoral,realty,1
-CONSUMBEES.NS,Nippon Consumption ETF,equity_sectoral,consumption,1
-MAKEINDIA.NS,Mirae Asset Manufacturing ETF,equity_sectoral,manufacturing,1
-MODEFENCE.NS,Motilal Oswal Defence ETF,equity_sectoral,defence,1
-GROWWEV.NS,Groww EV ETF,equity_sectoral,ev,1
-TNIDETF.NS,Tata Digital ETF,equity_sectoral,digital,1
-MNC.NS,Kotak MNC ETF,equity_sectoral,mnc,1
-CPSEETF.NS,CPSE ETF,equity_sectoral,psu,1
-ICICIB22.NS,ICICI Bharat 22 ETF,equity_sectoral,psu_multi,1
-NIFTYBEES.NS,Nippon Nifty 50 ETF,equity_sectoral,largecap,1
-JUNIORBEES.NS,Nippon Nifty Next 50 ETF,equity_sectoral,next50,1
-MIDCAPETF.NS,Mirae Asset Midcap 150 ETF,equity_sectoral,midcap,1
-HDFCSML250.NS,HDFC Smallcap 250 ETF,equity_sectoral,smallcap,1
-HDFCMOMENT.NS,HDFC Nifty200 Momentum 30 ETF,equity_sectoral,momentum,1
-LOWVOLIETF.NS,ICICI Pru Low Vol 30 ETF,equity_sectoral,lowvol,1
-ALPL30IETF.NS,ICICI Pru Alpha Low Vol 30 ETF,equity_sectoral,alphalowvol,1
-MOMMIDCAP.NS,Mirae Asset Midcap Momentum ETF,equity_sectoral,midcap_momentum,1
-MON100.NS,Motilal Nasdaq 100 ETF,us_equity,nasdaq,1
-HNGSNGBEES.NS,Nippon Hang Seng ETF,intl_equity,hang_seng,1
-LIQUIDBEES.NS,Nippon Liquid BeES,debt_cash,cash,1
-LTGILTBEES.NS,Nippon Long Term Gilt ETF,debt_cash,gilt,1
+symbol,index,asset_class,bucket,regime_benchmark,enabled,name
+GOLDBEES.NS,GOLD,commodity,precious_metals,none,1,Nippon Gold ETF
+SILVERBEES.NS,SILVER,commodity,precious_metals,none,1,Nippon Silver ETF
+BANKBEES.NS,NIFTYBANK,equity_sectoral,banking,nifty500,1,Nippon Nifty Bank ETF
+PSUBNKBEES.NS,NIFTYPSUBANK,equity_sectoral,banking,nifty500,1,Nippon PSU Bank ETF
+PVTBANIETF.NS,NIFTYPRIVATEBANK,equity_sectoral,banking,nifty500,1,ICICI Pru Private Bank ETF
+ITBEES.NS,NIFTYIT,equity_sectoral,information_technology,nifty500,1,Nippon Nifty IT ETF
+PHARMABEES.NS,NIFTYPHARMA,equity_sectoral,healthcare,nifty500,1,Nippon Pharma ETF
+AUTOBEES.NS,NIFTYAUTO,equity_sectoral,automobiles,nifty500,1,Nippon Auto ETF
+FMCGIETF.NS,NIFTYFMCG,equity_sectoral,consumer_staples,nifty500,1,ICICI Pru FMCG ETF
+METALIETF.NS,NIFTYMETAL,equity_sectoral,materials,nifty500,1,ICICI Pru Metal ETF
+OILIETF.NS,NIFTYOILGAS,equity_sectoral,energy,nifty500,1,ICICI Pru Oil & Gas ETF
+GROWWPOWER.NS,NIFTYPOWER,equity_sectoral,utilities,nifty500,1,Groww Power ETF
+INFRABEES.NS,NIFTYINFRA,equity_sectoral,infrastructure,nifty500,1,Nippon Infra ETF
+MOREALTY.NS,NIFTYREALTY,equity_sectoral,real_estate,nifty500,1,Motilal Oswal Realty ETF
+CONSUMBEES.NS,NIFTYCONSUMPTION,equity_sectoral,consumer_discretionary,nifty500,1,Nippon Consumption ETF
+MAKEINDIA.NS,NIFTYMANUFACTURING,equity_sectoral,manufacturing,nifty500,1,Mirae Asset Manufacturing ETF
+MODEFENCE.NS,NIFTYDEFENCE,equity_sectoral,defence,nifty500,1,Motilal Oswal Defence ETF
+GROWWEV.NS,NIFTYEV,equity_sectoral,mobility,nifty500,1,Groww EV ETF
+TNIDETF.NS,NIFTYDIGITAL,equity_sectoral,digital,nifty500,1,Tata Digital ETF
+MNC.NS,NIFTYMNC,equity_sectoral,multinational,nifty500,1,Kotak MNC ETF
+CPSEETF.NS,NIFTYCPSE,equity_sectoral,public_enterprises,nifty500,1,CPSE ETF
+ICICIB22.NS,BHARAT22,equity_broad,public_enterprises,nifty500,1,ICICI Bharat 22 ETF
+NIFTYBEES.NS,NIFTY50,equity_broad,nifty50,nifty500,1,Nippon Nifty 50 ETF
+JUNIORBEES.NS,NIFTYNEXT50,equity_broad,nifty_next50,nifty500,1,Nippon Nifty Next 50 ETF
+MIDCAPETF.NS,NIFTYMIDCAP150,equity_broad,midcap,nifty500,1,Mirae Asset Midcap 150 ETF
+HDFCSML250.NS,NIFTYSMALLCAP250,equity_broad,smallcap,nifty500,1,HDFC Smallcap 250 ETF
+HDFCMOMENT.NS,NIFTY200MOMENTUM30,equity_broad,momentum,nifty500,1,HDFC Nifty200 Momentum 30 ETF
+LOWVOLIETF.NS,NIFTY100LOWVOL30,equity_broad,low_volatility,nifty500,1,ICICI Pru Low Vol 30 ETF
+ALPL30IETF.NS,NIFTYALPHALOWVOL30,equity_broad,factor,nifty500,1,ICICI Pru Alpha Low Vol 30 ETF
+MOMMIDCAP.NS,NIFTYMIDCAPMOMENTUM,equity_broad,momentum,nifty500,1,Mirae Asset Midcap Momentum ETF
+MON100.NS,NASDAQ100,intl_equity,us_technology,nasdaq100,1,Motilal Nasdaq 100 ETF
+HNGSNGBEES.NS,HANGSENG,intl_equity,asia_international,own_index,1,Nippon Hang Seng ETF
+LIQUIDBEES.NS,LIQUIDBEES,cash,cash,none,1,Nippon Liquid BeES
+LTGILTBEES.NS,NIFTYGILT8_13Y,debt,government_bonds,none,1,Nippon Long Term Gilt ETF

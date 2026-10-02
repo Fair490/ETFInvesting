@@ -1,13 +1,14 @@
-"""
-Ranking logic: data eligibility, raw v2 momentum score, and deterministic ranks.
-"""
+"""Monthly universe selection and weekly volatility-adjusted cross-sectional ranks."""
 
-from typing import Dict
+from typing import Dict, Optional, Set
 
 import numpy as np
 import pandas as pd
 
 from .config import RankingConfig
+from .universe import is_cash_row, normalize_universe_df
+
+RETURN_COLUMNS = {"m1": "R_1m", "m3": "R_3m", "m6": "R_6m", "m12": "R_12m"}
 
 
 def compute_raw_score(
@@ -15,17 +16,82 @@ def compute_raw_score(
     r_3m: float,
     r_6m: float,
     r_12m: float,
-    weights: Dict[str, float]
+    weights: Dict[str, float],
 ) -> float:
-    """Compute the weighted arithmetic momentum score from decimal returns."""
-    w1 = weights.get("m1", 0.10)
-    w3 = weights.get("m3", 0.40)
-    w6 = weights.get("m6", 0.30)
-    w12 = weights.get("m12", 0.20)
+    """Weighted arithmetic score helper, retained for simple external callers."""
     returns = np.asarray([r_1m, r_3m, r_6m, r_12m], dtype=float)
     if not np.isfinite(returns).all():
         return np.nan
-    return float(w1 * r_1m + w3 * r_3m + w6 * r_6m + w12 * r_12m)
+    return float(
+        weights.get("m1", 0.10) * r_1m
+        + weights.get("m3", 0.40) * r_3m
+        + weights.get("m6", 0.40) * r_6m
+        + weights.get("m12", 0.10) * r_12m
+    )
+
+
+def _history_count(frame: Optional[pd.DataFrame], date: pd.Timestamp) -> int:
+    if frame is None or frame.empty or date not in frame.index:
+        return 0
+    if "valid_close" in frame:
+        valid = frame.loc[:date, "valid_close"].fillna(False).astype(bool)
+    elif "Close" in frame:
+        valid = frame.loc[:date, "Close"].notna()
+    else:
+        return 0
+    return int(valid.sum())
+
+
+def select_liquid_etfs_on_date(
+    date: pd.Timestamp,
+    indicators_by_ticker: Dict[str, pd.DataFrame],
+    universe_df: pd.DataFrame,
+    min_history_days: int = 252,
+    min_adtv_inr: float = 10_000_000.0,
+    max_size: int = 50,
+    one_etf_per_index: bool = True,
+    cash_symbol: str = "LIQUIDBEES.NS",
+) -> Set[str]:
+    """Pick monthly investable representatives: liquid, mature, one per index."""
+    universe = normalize_universe_df(universe_df)
+    eligible = []
+    for order, (_, row) in enumerate(universe.iterrows()):
+        ticker = row["ticker"]
+        if int(row.get("enabled", 1)) != 1 or is_cash_row(row, cash_symbol):
+            continue
+        frame = indicators_by_ticker.get(ticker)
+        if _history_count(frame, date) < min_history_days or frame is None or date not in frame.index:
+            continue
+        adtv = pd.to_numeric(pd.Series([frame.loc[date].get("adtv_63", np.nan)]), errors="coerce").iloc[0]
+        if not np.isfinite(adtv) or adtv < min_adtv_inr:
+            continue
+        eligible.append({"ticker": ticker, "index": str(row.get("index", ticker)), "adtv": float(adtv), "order": order})
+
+    if one_etf_per_index:
+        best_by_index = {}
+        for candidate in eligible:
+            key = candidate["index"].strip().casefold()
+            current = best_by_index.get(key)
+            if current is None or candidate["adtv"] > current["adtv"]:
+                best_by_index[key] = candidate
+        eligible = list(best_by_index.values())
+
+    eligible.sort(key=lambda row: (-row["adtv"], row["order"]))
+    return {row["ticker"] for row in eligible[:max_size]}
+
+
+def _cross_sectional_zscores(values: pd.Series) -> pd.Series:
+    numeric = pd.to_numeric(values, errors="coerce")
+    finite = numeric[np.isfinite(numeric)]
+    result = pd.Series(np.nan, index=values.index, dtype=float)
+    if finite.empty:
+        return result
+    standard_deviation = float(finite.std(ddof=0))
+    if not np.isfinite(standard_deviation) or standard_deviation <= 1e-12:
+        result.loc[finite.index] = 0.0
+    else:
+        result.loc[finite.index] = (finite - float(finite.mean())) / standard_deviation
+    return result
 
 
 def rank_universe_on_date(
@@ -33,119 +99,121 @@ def rank_universe_on_date(
     indicators_by_ticker: Dict[str, pd.DataFrame],
     universe_df: pd.DataFrame,
     ranking_cfg: RankingConfig,
-    min_history_days: int = 260,
-    min_adtv_inr: float = 10000000.0
+    min_history_days: int = 252,
+    min_adtv_inr: float = 10_000_000.0,
+    eligible_tickers: Optional[Set[str]] = None,
+    max_size: int = 50,
+    one_etf_per_index: bool = True,
+    cash_symbol: str = "LIQUIDBEES.NS",
 ) -> pd.DataFrame:
-    """
-    Rank enabled, eligible ETFs by finite momentum score on a given date.
+    """Rank finite eligible ETFs by weighted z-scores of volatility-adjusted returns."""
+    universe = normalize_universe_df(universe_df)
+    if eligible_tickers is None:
+        eligible_tickers = select_liquid_etfs_on_date(
+            date=date,
+            indicators_by_ticker=indicators_by_ticker,
+            universe_df=universe,
+            min_history_days=min_history_days,
+            min_adtv_inr=min_adtv_inr,
+            max_size=max_size,
+            one_etf_per_index=one_etf_per_index,
+            cash_symbol=cash_symbol,
+        )
+    else:
+        eligible_tickers = set(eligible_tickers)
 
-    Eligibility requires the configured history and full 63-session ADTV window.
-    Cash-parking entries are excluded. Rank 1 is the highest score; equal scores
-    are resolved by higher R_6m, then stable universe order.
-    """
     rows = []
-    weights = ranking_cfg.weights.model_dump()
-
-    for _, u_row in universe_df.iterrows():
-        ticker = str(u_row["ticker"])
-        enabled_value = u_row.get("enabled", 1)
-        enabled = bool(pd.notna(enabled_value) and int(enabled_value) == 1)
-        asset_class = u_row.get("asset_class", "equity_sectoral")
-        theme = u_row.get("theme", "general")
-        name = u_row.get("name", ticker)
-
-        df = indicators_by_ticker.get(ticker)
-        if df is None or df.empty or date not in df.index:
-            rows.append({
-                "ticker": ticker,
-                "name": name,
-                "asset_class": asset_class,
-                "theme": theme,
-                "enabled": enabled,
-                "eligible": False,
-                "ineligible_reason": "no_data",
-                "R_1m": np.nan, "R_3m": np.nan, "R_6m": np.nan, "R_12m": np.nan,
-                "vol_6m": np.nan, "raw": np.nan, "score": np.nan,
-                "adtv_63": np.nan, "rank": np.nan
-            })
+    for _, row in universe.iterrows():
+        ticker = row["ticker"]
+        frame = indicators_by_ticker.get(ticker)
+        base = {
+            "ticker": ticker,
+            "symbol": ticker,
+            "name": row.get("name", ticker),
+            "asset_class": row.get("asset_class", "equity_sectoral"),
+            "theme": row.get("bucket", row.get("theme", "general")),
+            "bucket": row.get("bucket", row.get("theme", "general")),
+            "index": row.get("index", ticker),
+            "regime_benchmark": row.get("regime_benchmark", "none"),
+            "enabled": bool(int(row.get("enabled", 1)) == 1),
+            "eligible": False,
+            "ineligible_reason": None,
+            "R_1m": np.nan,
+            "R_3m": np.nan,
+            "R_6m": np.nan,
+            "R_12m": np.nan,
+            "vol_6m": np.nan,
+            "adtv_63": np.nan,
+            "score": np.nan,
+            "raw_score": np.nan,
+            "rank": np.nan,
+        }
+        if is_cash_row(row, cash_symbol):
+            base["ineligible_reason"] = "cash_instrument"
+            rows.append(base)
+            continue
+        if not base["enabled"]:
+            base["ineligible_reason"] = "disabled"
+            rows.append(base)
+            continue
+        if frame is None or frame.empty or date not in frame.index:
+            base["ineligible_reason"] = "no_data"
+            rows.append(base)
             continue
 
-        if "valid_close" in df.columns:
-            history_valid = df.loc[:date, "valid_close"].fillna(False).astype(bool)
-        elif "Close" in df.columns:
-            history_valid = df.loc[:date, "Close"].notna()
+        row_t = frame.loc[date]
+        for _, column in RETURN_COLUMNS.items():
+            base[column] = float(row_t.get(column, np.nan))
+        base["vol_6m"] = float(row_t.get("vol_6m", np.nan))
+        base["adtv_63"] = float(row_t.get("adtv_63", np.nan))
+        history = _history_count(frame, date)
+
+        if history < min_history_days:
+            base["ineligible_reason"] = f"insufficient_history ({history} < {min_history_days})"
+        elif not np.isfinite(base["adtv_63"]) or base["adtv_63"] < min_adtv_inr:
+            base["ineligible_reason"] = "low_adtv_or_incomplete_window"
+        elif ticker not in eligible_tickers:
+            base["ineligible_reason"] = "not_monthly_liquidity_leader"
+        elif not np.isfinite([base["R_1m"], base["R_3m"], base["R_6m"], base["R_12m"]]).all():
+            base["ineligible_reason"] = "non_finite_returns"
+        elif ranking_cfg.volatility_adjust and (not np.isfinite(base["vol_6m"]) or base["vol_6m"] <= 1e-12):
+            base["ineligible_reason"] = "non_finite_volatility"
         else:
-            history_valid = pd.Series(dtype=bool)
-        history_len = int(history_valid.sum())
-        row_t = df.loc[date]
+            base["eligible"] = True
+        rows.append(base)
 
-        r1 = float(row_t.get("R_1m", np.nan))
-        r3 = float(row_t.get("R_3m", np.nan))
-        r6 = float(row_t.get("R_6m", np.nan))
-        r12 = float(row_t.get("R_12m", np.nan))
-        vol = float(row_t.get("vol_6m", np.nan))
-        adtv = float(row_t.get("adtv_63", np.nan))
+    result = pd.DataFrame(rows)
+    if result.empty:
+        return result
 
-        eligible = True
-        reason = None
-        if ticker == "LIQUIDBEES.NS" or str(theme).strip().lower() == "cash":
-            eligible = False
-            reason = "cash_parking_instrument"
-        elif not enabled:
-            eligible = False
-            reason = "disabled"
-        elif history_len < min_history_days:
-            eligible = False
-            reason = f"insufficient_history ({history_len} < {min_history_days})"
-        elif not np.isfinite(adtv) or adtv < min_adtv_inr:
-            eligible = False
-            shown_adtv = adtv if np.isfinite(adtv) else 0.0
-            reason = f"low_adtv ({shown_adtv:,.0f} < {min_adtv_inr:,.0f})"
-        elif not np.isfinite([r1, r3, r6, r12]).all():
-            eligible = False
-            reason = "non_finite_returns"
-
-        raw = compute_raw_score(r1, r3, r6, r12, weights)
+    eligible_mask = result["eligible"].astype(bool)
+    factor_columns = []
+    for key, return_column in RETURN_COLUMNS.items():
+        adjusted_column = f"risk_adj_{return_column}"
+        z_column = f"z_{return_column}"
         if ranking_cfg.volatility_adjust:
-            score = raw / vol if np.isfinite(vol) and vol > 1e-6 else np.nan
+            result[adjusted_column] = result[return_column] / result["vol_6m"]
         else:
-            score = raw
-        if not np.isfinite(score):
-            score = np.nan
+            result[adjusted_column] = result[return_column]
+        result.loc[~eligible_mask, adjusted_column] = np.nan
+        result[z_column] = _cross_sectional_zscores(result[adjusted_column])
+        factor_columns.append(z_column)
 
-        rows.append({
-            "ticker": ticker,
-            "name": name,
-            "asset_class": asset_class,
-            "theme": theme,
-            "enabled": enabled,
-            "eligible": eligible,
-            "ineligible_reason": reason,
-            "R_1m": r1,
-            "R_3m": r3,
-            "R_6m": r6,
-            "R_12m": r12,
-            "vol_6m": vol,
-            "raw": raw,
-            "score": score,
-            "adtv_63": adtv,
-            "rank": np.nan
-        })
+    weights = ranking_cfg.weights.model_dump()
+    weighted = np.zeros(len(result), dtype=float)
+    for key, z_column in zip(RETURN_COLUMNS, factor_columns):
+        weighted += result[z_column].fillna(0.0).to_numpy(dtype=float) * float(weights.get(key, 0.0))
+    result["score"] = np.where(eligible_mask, weighted, np.nan)
+    result["raw_score"] = result["score"]
 
-    res_df = pd.DataFrame(rows)
-    if res_df.empty:
-        return res_df
-
-    # Only finite eligible scores receive sequential integer ranks 1…N.
-    score_values = pd.to_numeric(res_df["score"], errors="coerce")
-    eligible_mask = res_df["eligible"].astype(bool) & np.isfinite(score_values)
+    eligible_mask = result["eligible"].astype(bool) & np.isfinite(pd.to_numeric(result["score"], errors="coerce"))
+    result["rank"] = np.nan
     if eligible_mask.any():
-        sub = res_df.loc[eligible_mask].copy()
-        sub.sort_values(by=["score", "R_6m"], ascending=[False, False], kind="mergesort", inplace=True)
-        sub["rank"] = np.arange(1, len(sub) + 1, dtype=int)
-        res_df.loc[sub.index, "rank"] = sub["rank"]
-
-    res_df.sort_values(by=["rank", "score"], ascending=[True, False], na_position="last", kind="mergesort", inplace=True)
-    res_df.reset_index(drop=True, inplace=True)
-    res_df["rank"] = res_df["rank"].astype("Int64")
-    return res_df
+        ranked = result.loc[eligible_mask].sort_values(
+            ["score", "R_6m"], ascending=[False, False], kind="mergesort"
+        )
+        result.loc[ranked.index, "rank"] = np.arange(1, len(ranked) + 1, dtype=int)
+    result.sort_values(["rank", "score"], ascending=[True, False], na_position="last", kind="mergesort", inplace=True)
+    result.reset_index(drop=True, inplace=True)
+    result["rank"] = result["rank"].astype("Int64")
+    return result

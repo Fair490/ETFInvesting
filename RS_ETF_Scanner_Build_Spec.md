@@ -1,6 +1,8 @@
-# RS-ETF-SCANNER — Agent Build Specification
+# RS-ETF-SCANNER — Original Agent Build Specification (Historical)
 
-> **Audience:** an AI coding agent. Build this project exactly as specified. Where this document says MUST, deviation is a bug. Where it says DEFAULT, the value lives in `config/settings.yaml` and is user-changeable.
+> **Superseded for active strategy behavior.** This document records an earlier RS-rating/Mansfield design. The current implementation follows [NSE ETF Momentum Rotation v1.0](info/Trade_Rules_v1.0.md); requirements below are preserved only for historical/provenance reference.
+>
+> **Audience (original spec):** an AI coding agent. This earlier document described a separate RS-rating build. Where it says DEFAULT, the former value lived in `config/settings.yaml`.
 > **Universe:** ONLY the 34 NSE ETFs in Section 3 (from the user's `NSE_ETF_List.xlsx`, sheet "ETF List", compiled 28-Sep-2026). Not the Nifty 500 constituents.
 > **Benchmark:** Nifty 500 index.
 > **Not investment advice.** This is a ranking/analysis tool.

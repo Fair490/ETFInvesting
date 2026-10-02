@@ -1,10 +1,10 @@
-# ETF Momentum Strategy — Trade Rules v1
+# ETF Momentum Strategy — Trade Rules v1 (Historical)
 
-> **Historical reference only.** Trade Rules v2 supersedes these defaults and active implementations. See [`Trade_Rules_v2.md`](Trade_Rules_v2.md) for the current rules.
+> **Historical reference only.** This earlier v1 document predates the active strategy. See [`Trade_Rules_v1.0.md`](Trade_Rules_v1.0.md) for the current NSE ETF Momentum Rotation rules. Trade Rules v2 is also retained as a superseded historical snapshot at [`Trade_Rules_v2.md`](Trade_Rules_v2.md).
 
-**Purpose:** Historical snapshot of the former v1 entry, exit, ranking, scoring, sizing, and execution rules.
+**Purpose:** Preserve the former v1 entry, exit, ranking, scoring, sizing, and execution rules without implying that those defaults remain active.
 
-**Historical defaults:** This document records the v1 behavior that preceded Trade Rules v2. The filename `config/strategy_v1.yaml` is retained for compatibility, but its active values and the current backend implement v2. See [`Trade_Rules_v2.md`](Trade_Rules_v2.md) for the authoritative current specification.
+**Historical defaults:** The implementation and YAML values described below are no longer authoritative. The filename `config/strategy_v1.yaml` is retained for compatibility, but its active values implement NSE ETF Momentum Rotation v1.0.
 
 ## 1. Strategy at a glance
 

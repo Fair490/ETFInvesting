@@ -1,43 +1,40 @@
-"""
-Pydantic configuration models for the ETF Momentum Strategy Trade Rules v2.
-
-The YAML retains its historical ``strategy_v1.yaml`` path for compatibility;
-its defaults now describe v2.
-"""
+"""Pydantic configuration for the NSE ETF Momentum Rotation strategy."""
 
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Union
+from typing import List, Literal, Optional, Union
 
 import yaml
 from pydantic import BaseModel, Field
 
 
 def resolve_path(path: Union[str, Path]) -> Path:
-    """Resolves relative paths against cwd first, then against project root."""
-    p = Path(path)
-    if p.exists():
-        return p
-    candidate = Path(__file__).resolve().parent.parent / path
+    """Resolve a path against the current directory, then the repository root."""
+    candidate = Path(path)
     if candidate.exists():
         return candidate
-    return p
+    repo_candidate = Path(__file__).resolve().parent.parent / candidate
+    return repo_candidate if repo_candidate.exists() else candidate
 
 
 class StrategyMeta(BaseModel):
-    name: str = "etf_momentum_v2"
+    name: str = "nse_etf_momentum_rotation"
+    version: str = "1.0"
 
 
 class DataConfig(BaseModel):
     start_date: str = "2015-01-01"
     benchmark: str = "^CRSLDX"
-    cash_mode: Literal["flat_rate"] = "flat_rate"
-    cash_annual_rate: float = 0.05
+    benchmark_return_type: Literal["total_return", "price_index"] = "price_index"
+    cash_symbol: str = "LIQUIDBEES.NS"
 
 
 class UniverseConfig(BaseModel):
     file: str = "config/universe.csv"
-    min_history_days: int = 260
-    min_adtv_inr: float = 10000000.0  # Rs 1 crore
+    min_history_days: int = 252
+    min_adtv_inr: float = 10_000_000.0
+    one_etf_per_index: bool = True
+    max_size: int = 50
+    liquidity_recheck: Literal["monthly"] = "monthly"
 
 
 class LookbacksDays(BaseModel):
@@ -50,96 +47,84 @@ class LookbacksDays(BaseModel):
 class RankingWeights(BaseModel):
     m1: float = 0.10
     m3: float = 0.40
-    m6: float = 0.30
-    m12: float = 0.20
+    m6: float = 0.40
+    m12: float = 0.10
 
 
 class RankingConfig(BaseModel):
     lookbacks_days: LookbacksDays = Field(default_factory=LookbacksDays)
     weights: RankingWeights = Field(default_factory=RankingWeights)
-    skip_recent_days: Literal[0, 5] = 0
-    volatility_adjust: bool = False
+    volatility_adjust: bool = True
     vol_lookback_days: int = 126
+    cross_sectional_zscore: bool = True
 
 
 class FilterSetting(BaseModel):
     enabled: bool = True
-    lookback_days: Optional[int] = None
     max_distance: Optional[float] = None
 
 
 class FiltersConfig(BaseModel):
-    above_sma50: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
-    sma50_above_sma200: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
-    near_52w_high: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True, max_distance=0.25))
-    positive_6m_return: FilterSetting = Field(default_factory=lambda: FilterSetting(enabled=True))
+    weekly_close_above_sma30w: FilterSetting = Field(default_factory=FilterSetting)
+    sma30w_rising: FilterSetting = Field(default_factory=FilterSetting)
+    near_52w_high: FilterSetting = Field(default_factory=lambda: FilterSetting(max_distance=0.20))
 
 
 class RegimeConfig(BaseModel):
     enabled: bool = True
-    # Primary trading-calendar benchmark and fallback for the sector universe.
     index: str = "^CRSLDX"
     ma_days: int = 200
-    applies_to: List[str] = Field(default_factory=lambda: ["equity_sectoral", "us_equity", "intl_equity"])
-    benchmarks_by_asset_class: Dict[str, str] = Field(default_factory=lambda: {
-        "equity_sectoral": "^CRSLDX",
-        "us_equity": "^GSPC",
-        "intl_equity": "^GSPC",
-    })
-    benchmarks_by_theme: Dict[str, str] = Field(default_factory=lambda: {
-        "nasdaq": "^IXIC",
-        "hang_seng": "^HSI",
-    })
-    fallback_index: str = "^GSPC"
-
-
-class PortfolioConfig(BaseModel):
-    max_positions: int = 6
-    # The selector applies this to the first six qualified candidates in rank order.
-    entry_rank_limit: int = 6
-    max_per_theme: int = 2
-    max_per_asset_class: Dict[str, int] = Field(default_factory=lambda: {"commodity": 2, "us_equity": 2})
-    sizing: Literal["equal_weight", "inverse_vol"] = "equal_weight"
-    inverse_vol_cap: float = 0.25
-    rebalance_offset_days: int = 0
-
-
-class StopConfig(BaseModel):
-    mode: Literal["atr", "percent", "sma", "none"] = "percent"
-    atr_multiple: float = 3.0
-    percent: float = 0.10
-    ma_days: int = 50
-
-
-class WeeklyTrendBreakConfig(BaseModel):
-    """Legacy configuration retained for reading old custom configs; v2 does not use it."""
-    enabled: bool = False
-    ma_days: int = 150
+    confirm_closes: int = 2
+    applies_to_entries_only: bool = True
+    regime_off_forces_exit: bool = False
 
 
 class RankExitConfig(BaseModel):
     enabled: bool = True
-    exit_rank: int = 6
+    exit_if_rank_worse_than: int = 10
+
+
+class SupertrendConfig(BaseModel):
+    enabled: bool = True
+    atr_period: int = 14
+    multiplier: float = 3.0
+    basis: Literal["close"] = "close"
 
 
 class ExitsConfig(BaseModel):
     rank_exit: RankExitConfig = Field(default_factory=RankExitConfig)
-    weekly_trend_break: WeeklyTrendBreakConfig = Field(default_factory=WeeklyTrendBreakConfig)
-    initial_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="percent", percent=0.10))
-    trailing_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="sma", ma_days=50))
-    stop_check_price: Literal["close"] = "close"
+    supertrend: SupertrendConfig = Field(default_factory=SupertrendConfig)
+    weekly_close_below_sma30w: bool = True
+
+
+class PortfolioConfig(BaseModel):
+    max_positions: int = 5
+    select_top_n: int = 5
+    risk_per_trade_pct: float = 0.02
+    max_weight_per_etf_pct: float = 0.30
+    default_bucket_max_pct: float = 0.50
+    precious_metals_max_pct: float = 0.40
+    correlated_index_pairs: List[List[str]] = Field(default_factory=lambda: [
+        ["NIFTY50", "NIFTYNEXT50"],
+        ["GOLD", "SILVER"],
+    ])
+    settlement_buffer_pct: float = 0.025
+    trim_trigger_weight_pct: float = 0.30
+    trim_to_weight_pct: float = 0.25
 
 
 class ExecutionConfig(BaseModel):
     signal_time: Literal["close"] = "close"
     fill_time: Literal["next_open"] = "next_open"
-    cost_bps_per_side: float = 10.0
-    slippage_bps: float = 5.0
+    # iNAV limit fills are not available in the current historical data; use the
+    # documented next-open approximation with adverse slippage.
+    limit_near_inav_proxy: bool = True
+    slippage_pct_per_side: float = 0.002
     fractional_units: bool = False
 
 
 class BacktestConfig(BaseModel):
-    initial_capital: float = 1000000.0
+    initial_capital: float = 1_000_000.0
     start: str = "2021-01-01"
     end: Optional[str] = None
 
@@ -158,12 +143,12 @@ class StrategyConfig(BaseModel):
 
 
 def load_config(path: Union[str, Path] = "config/strategy_v1.yaml") -> StrategyConfig:
-    """Load the strategy config, keeping the v1 filename as a compatibility path."""
-    p = resolve_path(path)
-    if not p.exists():
+    """Load strategy configuration; the legacy filename remains for compatibility."""
+    config_path = resolve_path(path)
+    if not config_path.exists():
         return StrategyConfig()
-    with open(p, "r", encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-    cfg = StrategyConfig.model_validate(raw)
-    cfg.universe.file = str(resolve_path(cfg.universe.file))
-    return cfg
+    with config_path.open("r", encoding="utf-8") as stream:
+        raw = yaml.safe_load(stream) or {}
+    config = StrategyConfig.model_validate(raw)
+    config.universe.file = str(resolve_path(config.universe.file))
+    return config

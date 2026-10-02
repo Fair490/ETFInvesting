@@ -1,3 +1,5 @@
+# Historical RS-rating prototype configuration; not used by the active v1.0 strategy.
+# Active settings live in config/strategy_v1.yaml.
 benchmark:
   name: "Nifty 500"
   yahoo_symbol: "^CRSLDX"

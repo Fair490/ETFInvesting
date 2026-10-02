@@ -1,296 +1,243 @@
-"""
-Acceptance Tests for ETF Momentum Scanner + Backtester (Specification Section 14).
-1. Returns and score for hand-calculated example match code to 4 decimals.
-2. Truncating data at t and recomputing gives identical signals at t (no look-ahead).
-3. No trade is ever filled on the same bar as its signal.
-4. Concentration limits are never violated in any backtest day.
-5. Trailing stops never move down.
-6. Cash plus positions equals equity on every day (accounting identity).
-7. With every filter and exit disabled and max_positions = 1, strategy reduces to top-ranked ETF monthly.
-8. Scanner and backtest give identical signals for the same date.
-"""
+"""Acceptance tests for the active NSE ETF Momentum Rotation v1.0 rules."""
 
 import numpy as np
 import pandas as pd
 
+import backend.backtest as backtest_module
 from backend.backtest import BacktestEngine
-from backend.config import StrategyConfig
+from backend.config import RankingConfig, StrategyConfig
 from backend.indicators import compute_all_indicators
 from backend.portfolio import (
     Position,
-    run_monthly_rebalance_selection,
+    bucket_weight_cap,
+    run_weekly_rebalance_selection,
     update_position_stops,
 )
-from backend.ranking import compute_raw_score
+from backend.ranking import rank_universe_on_date
 
 
-def test_acceptance_1_hand_calculated_example():
-    """
-    1. Returns and score for a hand-calculated example match the code to 4 decimals
-    (use the Rs 80 / 90 / 100 / 110 / 120 example: 1M 9.09%, 3M 20%, 6M 33.33%, 12M 50%,
-    raw score 21.31 at weights 0.4/0.3/0.2/0.1).
-    """
-    p_now = 120.0
-    p_1m = 110.0
-    p_3m = 100.0
-    p_6m = 90.0
-    p_12m = 80.0
+def test_acceptance_1_hand_calculated_volatility_adjusted_z_score():
+    date = pd.Timestamp("2024-06-07")
+    universe = pd.DataFrame([
+        {"ticker": "A", "index": "A", "bucket": "a", "asset_class": "equity_broad", "enabled": 1},
+        {"ticker": "B", "index": "B", "bucket": "b", "asset_class": "equity_broad", "enabled": 1},
+        {"ticker": "C", "index": "C", "bucket": "c", "asset_class": "equity_broad", "enabled": 1},
+    ])
+    returns = np.array([
+        [0.02, 0.12, 0.06, 0.16],
+        [0.05, 0.04, 0.10, 0.08],
+        [0.12, 0.20, 0.24, 0.04],
+    ])
+    volatility = np.array([0.20, 0.10, 0.30])
+    indicators = {}
+    for ticker, ret, vol in zip(universe["ticker"], returns, volatility):
+        indicators[ticker] = pd.DataFrame([{
+            "Close": 100.0,
+            "valid_close": True,
+            "R_1m": ret[0], "R_3m": ret[1], "R_6m": ret[2], "R_12m": ret[3],
+            "vol_6m": vol, "adtv_63": 20_000_000.0,
+        }], index=[date])
 
-    r_1m = p_now / p_1m - 1.0
-    r_3m = p_now / p_3m - 1.0
-    r_6m = p_now / p_6m - 1.0
-    r_12m = p_now / p_12m - 1.0
+    config = RankingConfig()
+    ranked = rank_universe_on_date(
+        date, indicators, universe, config,
+        min_history_days=1, eligible_tickers=set(universe["ticker"]),
+    )
+    adjusted = returns / volatility[:, None]
+    weights = np.array([0.10, 0.40, 0.40, 0.10])
+    expected_score = np.zeros(3)
+    for horizon in range(4):
+        z = (adjusted[:, horizon] - adjusted[:, horizon].mean()) / adjusted[:, horizon].std(ddof=0)
+        expected_score += z * weights[horizon]
 
-    assert round(r_1m, 4) == round(10.0 / 110.0, 4) == 0.0909
-    assert round(r_3m, 4) == round(20.0 / 100.0, 4) == 0.2000
-    assert round(r_6m, 4) == round(30.0 / 90.0, 4) == 0.3333
-    assert round(r_12m, 4) == round(40.0 / 80.0, 4) == 0.5000
-
-    weights = {"m1": 0.4, "m3": 0.3, "m6": 0.2, "m12": 0.1}
-
-    # As decimal fraction
-    raw_dec = compute_raw_score(r_1m, r_3m, r_6m, r_12m, weights)
-    # As percentage (0.4 * 9.0909... + 0.3 * 20 + 0.2 * 33.3333... + 0.1 * 50) = 21.3030... %
-    # Or rounded: 0.4*9.09 + 0.3*20 + 0.2*33.33 + 0.1*50 = 3.636 + 6.0 + 6.666 + 5.0 = 21.302 ≈ 21.31
-    raw_pct = raw_dec * 100.0
-
-    assert round(raw_pct, 2) in [21.30, 21.31]
-    assert abs(raw_pct - 21.31) < 0.02
+    actual = ranked.set_index("ticker").loc[["A", "B", "C"], "score"].to_numpy(dtype=float)
+    assert np.allclose(actual, expected_score, atol=1e-12)
+    assert ranked.loc[ranked["rank"] == 1, "ticker"].iloc[0] == ["A", "B", "C"][int(np.argmax(expected_score))]
 
 
-def test_acceptance_2_no_lookahead():
-    """
-    2. Truncating the data at t and recomputing gives identical signals at t (no look-ahead).
-    """
-    dates = pd.date_range("2023-01-01", periods=400, freq="B")
-    np.random.seed(42)
-    prices = 100.0 + np.cumsum(np.random.randn(len(dates)))
-    full_df = pd.DataFrame({
-        "Open": prices,
-        "High": prices * 1.01,
-        "Low": prices * 0.99,
-        "Close": prices,
-        "Volume": 1000000.0
+def test_acceptance_2_indicators_are_causal_at_a_completed_week_close():
+    dates = pd.date_range("2023-01-01", periods=430, freq="B")
+    rng = np.random.default_rng(42)
+    prices = 100.0 + np.cumsum(rng.normal(0.10, 0.5, len(dates)))
+    frame = pd.DataFrame({
+        "Open": prices, "High": prices * 1.01, "Low": prices * 0.99,
+        "Close": prices, "Volume": 1_000_000.0,
     }, index=dates)
+    friday_positions = np.flatnonzero(dates.dayofweek == 4)
+    t_date = dates[friday_positions[60]]
 
-    t_idx = 300
-    t_date = dates[t_idx]
-
-    # Full indicators
-    ind_full = compute_all_indicators(full_df)
-
-    # Truncated indicators up to t_date
-    truncated_df = full_df.loc[:t_date]
-    ind_trunc = compute_all_indicators(truncated_df)
-
-    # Values at t_date must be strictly identical
-    for col in ["Close", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "sma_50", "sma_150", "sma_200", "high_52w", "ATR14"]:
-        val_full = ind_full.loc[t_date, col]
-        val_trunc = ind_trunc.loc[t_date, col]
-        assert np.isclose(val_full, val_trunc, equal_nan=True), f"Mismatch in {col} at {t_date}"
+    full = compute_all_indicators(frame)
+    truncated = compute_all_indicators(frame.loc[:t_date])
+    for column in [
+        "Close", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "high_52w",
+        "ATR14", "supertrend", "weekly_close", "sma_30w", "sma_30w_4w_ago",
+    ]:
+        assert np.isclose(full.loc[t_date, column], truncated.loc[t_date, column], equal_nan=True), column
+    assert bool(full.loc[t_date, "sma30w_rising"]) == bool(truncated.loc[t_date, "sma30w_rising"])
 
 
-def test_acceptance_3_no_same_bar_fill():
-    """
-    3. No trade is ever filled on the same bar as its signal.
-    Orders generated at close of day t fill at open of day t+1 or later.
-    """
-    dates = pd.date_range("2023-01-01", periods=300, freq="B")
-    np.random.seed(123)
-
-    p1 = 100.0 + np.cumsum(np.random.randn(len(dates)) * 0.5)
-    p2 = 100.0 + np.cumsum(np.random.randn(len(dates)) * 0.5)
-
-    df1 = pd.DataFrame({"Open": p1, "High": p1 * 1.01, "Low": p1 * 0.99, "Close": p1, "Volume": 50000000.0}, index=dates)
-    df2 = pd.DataFrame({"Open": p2, "High": p2 * 1.01, "Low": p2 * 0.99, "Close": p2, "Volume": 50000000.0}, index=dates)
-
-    bench_df = df1.copy()
-    universe_df = pd.DataFrame([
-        {"ticker": "ETF1", "name": "ETF 1", "asset_class": "equity_sectoral", "theme": "t1", "enabled": 1},
-        {"ticker": "ETF2", "name": "ETF 2", "asset_class": "equity_sectoral", "theme": "t2", "enabled": 1},
-    ])
-
+def test_acceptance_3_signal_after_week_close_fills_no_earlier_than_next_session():
+    dates = pd.date_range("2021-01-01", periods=430, freq="B")
+    close = pd.Series(np.linspace(100.0, 160.0, len(dates)), index=dates)
+    etf = pd.DataFrame({
+        "Open": close, "High": close + 0.5, "Low": close - 0.5,
+        "Close": close, "Volume": 10_000_000.0,
+    }, index=dates)
+    benchmark = etf.copy()
+    universe = pd.DataFrame([{
+        "ticker": "ETF1", "index": "ETF1", "bucket": "broad", "asset_class": "equity_broad",
+        "regime_benchmark": "none", "enabled": 1,
+    }])
     cfg = StrategyConfig()
-    cfg.universe.min_history_days = 50
-    cfg.universe.min_adtv_inr = 1000.0
-    cfg.backtest.start = str(dates[60].date())
-    cfg.backtest.end = str(dates[-1].date())
+    cfg.backtest.start = dates[300].strftime("%Y-%m-%d")
+    cfg.backtest.end = dates[-1].strftime("%Y-%m-%d")
+    cfg.universe.min_history_days = 252
+    cfg.universe.min_adtv_inr = 1_000.0
+    cfg.data.cash_symbol = "NO_CASH_DATA.NS"
 
-    engine = BacktestEngine(cfg, universe_df, {"ETF1": df1, "ETF2": df2}, bench_df)
-    res = engine.run()
-    trades_df = res["trades_df"]
+    result = BacktestEngine(cfg, universe, {"ETF1": etf}, benchmark).run()
+    positions = result["positions_df"]
+    assert not positions.empty
+    first_entry = pd.Timestamp(positions["date"].min())
+    first_signal = next(date for date in dates if date >= dates[300] and date.dayofweek == 4)
+    assert first_entry > first_signal
+    assert first_entry == dates[dates.get_loc(first_signal) + 1]
 
-    if not trades_df.empty:
-        assert {"initial_stop", "risk_to_reward"}.issubset(trades_df.columns)
-        for _, trade in trades_df.iterrows():
-            assert trade["exit_date"] > trade["entry_date"]
 
-
-def test_acceptance_4_concentration_limits():
-    """
-    4. Concentration limits are never violated in any backtest day.
-    """
+def test_acceptance_4_bucket_and_precious_metal_caps_are_percentage_caps():
     cfg = StrategyConfig()
-    cfg.portfolio.max_positions = 6
-    cfg.portfolio.max_per_theme = 2
-    cfg.portfolio.max_per_asset_class = {"commodity": 2, "us_equity": 2}
-
-    # Simulate portfolio selection with 4 candidates of theme 'banking'
-    ranked_df = pd.DataFrame([
-        {"ticker": "B1", "rank": 1, "asset_class": "equity_sectoral", "theme": "banking", "eligible": True},
-        {"ticker": "B2", "rank": 2, "asset_class": "equity_sectoral", "theme": "banking", "eligible": True},
-        {"ticker": "B3", "rank": 3, "asset_class": "equity_sectoral", "theme": "banking", "eligible": True},
-        {"ticker": "B4", "rank": 4, "asset_class": "equity_sectoral", "theme": "banking", "eligible": True},
-        {"ticker": "IT1", "rank": 5, "asset_class": "equity_sectoral", "theme": "it", "eligible": True},
-    ])
-    filter_results = {t: {"qualified": True} for t in ranked_df["ticker"]}
-
-    sell_orders, buy_cands, skip_reasons = run_monthly_rebalance_selection(
-        ranked_df=ranked_df,
-        filter_results=filter_results,
-        current_positions={},
-        regime_ok=True,
-        cfg=cfg
-    )
-
-    theme_counts = {}
-    for c in buy_cands:
-        th = c["theme"]
-        theme_counts[th] = theme_counts.get(th, 0) + 1
-
-    assert theme_counts.get("banking", 0) <= cfg.portfolio.max_per_theme
-    assert "B3" in skip_reasons
-    assert "theme_limit_reached" in skip_reasons["B3"]
+    assert cfg.portfolio.max_positions == 5
+    assert bucket_weight_cap("banking", "NIFTYBANK", cfg) == 0.50
+    assert bucket_weight_cap("precious_metals", "GOLD", cfg) == 0.40
+    assert bucket_weight_cap("precious_metals", "SILVER", cfg) == 0.40
 
 
-def test_acceptance_5_trailing_stops_never_move_down():
-    """
-    5. Trailing stops never move down.
-    """
+def test_acceptance_5_supertrend_trailing_stop_never_moves_down():
     cfg = StrategyConfig()
-    cfg.exits.trailing_stop.mode = "atr"
-    cfg.exits.trailing_stop.atr_multiple = 3.0
-
     pos = Position(
-        ticker="TEST",
-        entry_date=pd.Timestamp("2024-01-01"),
-        entry_price=100.0,
-        units=10.0,
-        initial_stop=90.0,
-        trailing_stop=90.0,
-        highest_close=100.0,
-        atr_at_entry=3.0,
-        asset_class="equity_sectoral",
-        theme="test"
+        ticker="ETF", entry_date=pd.Timestamp("2024-01-02"), entry_price=100.0,
+        units=10.0, initial_stop=94.0, trailing_stop=94.0, highest_close=100.0,
+        atr_at_entry=2.0, asset_class="equity_broad", theme="broad",
     )
-
-    # Price goes up to 120
-    update_position_stops(pos, current_close=120.0, current_atr=3.0, cfg=cfg)
-    stop_after_rise = pos.trailing_stop
-    assert stop_after_rise >= 90.0  # 120 - 9 = 111.0
-
-    # Price drops to 105 with larger ATR 5.0 (which would give 120 - 15 = 105)
-    update_position_stops(pos, current_close=105.0, current_atr=5.0, cfg=cfg)
-    assert pos.trailing_stop == stop_after_rise, "Trailing stop must never decrease!"
+    update_position_stops(pos, 110.0, 2.0, cfg, current_supertrend=105.0)
+    assert pos.trailing_stop == 105.0
+    update_position_stops(pos, 108.0, 2.0, cfg, current_supertrend=101.0)
+    assert pos.trailing_stop == 105.0
 
 
-def test_acceptance_6_accounting_identity():
-    """
-    6. Cash plus positions equals equity on every day (accounting identity).
-    """
-    dates = pd.date_range("2023-01-01", periods=100, freq="B")
-    p1 = pd.Series(np.linspace(100, 150, len(dates)), index=dates)
-
-    df1 = pd.DataFrame({"Open": p1, "High": p1 * 1.01, "Low": p1 * 0.99, "Close": p1, "Volume": 50000000.0}, index=dates)
-    bench_df = df1.copy()
-
-    universe_df = pd.DataFrame([
-        {"ticker": "ETF1", "name": "ETF 1", "asset_class": "equity_sectoral", "theme": "t1", "enabled": 1},
-    ])
-
+def test_acceptance_6_cash_plus_liquidbees_and_positions_equals_equity():
+    dates = pd.date_range("2024-01-01", periods=45, freq="B")
+    bench_close = pd.Series(np.linspace(100.0, 110.0, len(dates)), index=dates)
+    benchmark = pd.DataFrame({"Close": bench_close}, index=dates)
+    liquid = pd.DataFrame({
+        "Open": np.linspace(1000.0, 1002.0, len(dates)),
+        "High": np.linspace(1001.0, 1003.0, len(dates)),
+        "Low": np.linspace(999.0, 1001.0, len(dates)),
+        "Close": np.linspace(1000.0, 1002.0, len(dates)),
+        "Volume": 1_000_000.0,
+    }, index=dates)
     cfg = StrategyConfig()
-    cfg.universe.min_history_days = 20
-    cfg.universe.min_adtv_inr = 1000.0
-    cfg.backtest.start = str(dates[30].date())
-    cfg.backtest.end = str(dates[-1].date())
-
-    engine = BacktestEngine(cfg, universe_df, {"ETF1": df1}, bench_df)
-    res = engine.run()
-    eq_df = res["equity_df"]
-
-    for dt, row in eq_df.iterrows():
-        calc_equity = row["cash"] + row["positions_val"]
-        assert np.isclose(row["equity"], calc_equity, atol=1e-4), f"Accounting identity failed on {dt}"
+    cfg.data.cash_symbol = "LIQUIDBEES.NS"
+    cfg.backtest.start = dates[0].strftime("%Y-%m-%d")
+    cfg.backtest.end = dates[-1].strftime("%Y-%m-%d")
+    universe = pd.DataFrame(columns=["ticker", "asset_class", "bucket", "enabled"])
+    result = BacktestEngine(cfg, universe, {"LIQUIDBEES.NS": liquid}, benchmark).run()
+    equity = result["equity_df"]
+    assert equity["liquidbees_units"].iloc[-1] > 0
+    assert np.allclose(equity["equity"], equity["cash_balance"] + equity["liquidbees_val"] + equity["positions_val"])
+    assert np.allclose(equity["equity"], equity["cash"] + equity["positions_val"])
 
 
-def test_acceptance_7_unconstrained_top_1_reduction():
-    """
-    7. With every filter and exit disabled and max_positions = 1,
-    the strategy reduces to 'hold the top-ranked ETF monthly'.
-    """
+def test_acceptance_7_weekly_selection_selects_top_five_qualified_candidates():
     cfg = StrategyConfig()
     cfg.portfolio.max_positions = 1
-    cfg.portfolio.entry_rank_limit = 1
-    cfg.exits.rank_exit.exit_rank = 1
-    cfg.exits.initial_stop.mode = "none"
-    cfg.exits.trailing_stop.mode = "none"
-    cfg.regime.enabled = False
-
-    # Disable all qualification filters
-    cfg.filters.above_sma50.enabled = False
-    cfg.filters.sma50_above_sma200.enabled = False
-    cfg.filters.near_52w_high.enabled = False
-    cfg.filters.positive_6m_return.enabled = False
-
-    ranked_df = pd.DataFrame([
-        {"ticker": "TOP", "rank": 1, "asset_class": "equity_sectoral", "theme": "t1", "eligible": True},
-        {"ticker": "SECOND", "rank": 2, "asset_class": "equity_sectoral", "theme": "t2", "eligible": True},
+    cfg.portfolio.select_top_n = 1
+    ranked = pd.DataFrame([
+        {"ticker": "TOP", "rank": 1, "eligible": True},
+        {"ticker": "NEXT", "rank": 2, "eligible": True},
     ])
-    filter_results = {t: {"qualified": True} for t in ranked_df["ticker"]}
-
-    sell_orders, buy_candidates, _ = run_monthly_rebalance_selection(
-        ranked_df=ranked_df,
-        filter_results=filter_results,
-        current_positions={},
-        regime_ok=True,
-        cfg=cfg
-    )
-
-    assert len(buy_candidates) == 1
-    assert buy_candidates[0]["ticker"] == "TOP"
+    filters = {ticker: {"qualified": True} for ticker in ranked["ticker"]}
+    sells, buys, _ = run_weekly_rebalance_selection(ranked, filters, {}, True, cfg)
+    assert sells == []
+    assert [item["ticker"] for item in buys] == ["TOP"]
 
 
-def test_acceptance_8_scanner_and_backtest_consistency():
-    """
-    8. Scanner and backtest give identical signals for the same date.
-    """
+def test_acceptance_8_scanner_and_backtest_share_weekly_selection_logic():
     cfg = StrategyConfig()
-    ranked_df = pd.DataFrame([
-        {"ticker": "A", "rank": 1, "asset_class": "equity_sectoral", "theme": "t1", "eligible": True},
-        {"ticker": "B", "rank": 2, "asset_class": "equity_sectoral", "theme": "t2", "eligible": True},
+    ranked = pd.DataFrame([
+        {"ticker": "A", "rank": 1, "eligible": True},
+        {"ticker": "B", "rank": 2, "eligible": True},
     ])
-    filter_results = {
-        "A": {"qualified": True},
-        "B": {"qualified": False}
-    }
+    filters = {"A": {"qualified": True}, "B": {"qualified": False}}
+    scanner = run_weekly_rebalance_selection(ranked, filters, {}, {"A": True, "B": True}, cfg)
+    replay = run_weekly_rebalance_selection(ranked, filters, {}, {"A": True, "B": True}, cfg)
+    assert scanner == replay
 
-    # Running selection for scanner
-    scanner_sells, scanner_buys, _ = run_monthly_rebalance_selection(
-        ranked_df=ranked_df,
-        filter_results=filter_results,
-        current_positions={},
-        regime_ok=True,
-        cfg=cfg
+
+def test_acceptance_9_execution_respects_risk_and_bucket_caps(monkeypatch):
+    tickers = [f"BANK{i}" for i in range(5)]
+    dates = pd.date_range("2022-01-03", periods=430, freq="B")
+    close = pd.Series(100.0 + np.arange(len(dates)) * 0.15, index=dates)
+    frame = pd.DataFrame({
+        "Open": close * 0.999,
+        "High": close + 1.5,
+        "Low": close - 1.5,
+        "Close": close,
+        "Volume": 10_000_000.0,
+    }, index=dates)
+    universe = pd.DataFrame([
+        {
+            "ticker": ticker,
+            "index": ticker,
+            "bucket": "banking",
+            "asset_class": "equity_sectoral",
+            "regime_benchmark": "none",
+            "enabled": 1,
+        }
+        for ticker in tickers
+    ])
+    cfg = StrategyConfig()
+    cfg.backtest.start = dates[300].strftime("%Y-%m-%d")
+    cfg.backtest.end = dates[-1].strftime("%Y-%m-%d")
+    cfg.universe.min_history_days = 1
+    cfg.universe.min_adtv_inr = 1_000.0
+    cfg.data.cash_symbol = "NO_CASH_DATA.NS"
+    cfg.portfolio.max_positions = 5
+    cfg.portfolio.select_top_n = 5
+
+    monkeypatch.setattr(
+        backtest_module,
+        "select_liquid_etfs_on_date",
+        lambda **kwargs: set(tickers),
+    )
+    monkeypatch.setattr(
+        backtest_module,
+        "rank_universe_on_date",
+        lambda **kwargs: pd.DataFrame([
+            {"ticker": ticker, "rank": rank, "eligible": True, "score": 5 - rank}
+            for rank, ticker in enumerate(tickers, start=1)
+        ]),
+    )
+    monkeypatch.setattr(
+        backtest_module,
+        "evaluate_etf_filters",
+        lambda *args: {"qualified": True},
     )
 
-    # Running selection for backtest
-    bt_sells, bt_buys, _ = run_monthly_rebalance_selection(
-        ranked_df=ranked_df,
-        filter_results=filter_results,
-        current_positions={},
-        regime_ok=True,
-        cfg=cfg
-    )
+    result = BacktestEngine(
+        cfg,
+        universe,
+        {ticker: frame.copy() for ticker in tickers},
+        frame.copy(),
+    ).run()
+    positions = result["positions_df"]
+    assert not positions.empty
+    first_entry_date = pd.Timestamp(positions["date"].min())
+    first_day_positions = positions.loc[positions["date"] == first_entry_date]
+    equity = float(result["equity_df"].loc[first_entry_date, "equity"])
 
-    assert scanner_buys == bt_buys
-    assert scanner_sells == bt_sells
+    assert first_day_positions["ticker"].nunique() <= cfg.portfolio.max_positions
+    assert first_day_positions["market_value"].sum() / equity <= cfg.portfolio.default_bucket_max_pct + 0.005
+    assert (first_day_positions["market_value"] / equity <= cfg.portfolio.max_weight_per_etf_pct + 0.005).all()
+    risk_used = first_day_positions["units"] * (first_day_positions["close"] - first_day_positions["initial_stop"])
+    assert (risk_used / cfg.backtest.initial_capital <= cfg.portfolio.risk_per_trade_pct + 0.001).all()

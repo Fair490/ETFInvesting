@@ -1,6 +1,4 @@
-"""
-Configured Trade Rules v2 parameter sweeps and robustness experiments.
-"""
+"""Robustness sweeps for the active NSE ETF Momentum Rotation strategy."""
 
 from copy import deepcopy
 from datetime import datetime
@@ -11,9 +9,9 @@ import pandas as pd
 from rich.console import Console
 from rich.table import Table
 
-from .backtest import BacktestEngine
+from .backtest import BacktestEngine, _load_data
 from .config import StrategyConfig, load_config
-from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker
+from .data import CacheManager
 from .metrics import compute_full_metrics
 
 console = Console()
@@ -25,23 +23,21 @@ def run_experiment(
     aligned_dfs: Dict[str, pd.DataFrame],
     bench_df: pd.DataFrame,
     universe_df: pd.DataFrame,
-    regime_dfs: Optional[Dict[str, pd.DataFrame]] = None
+    regime_dfs: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> Dict[str, Any]:
-    """Runs a single backtest with the modified configuration."""
-    engine = BacktestEngine(
-        config=cfg,
-        universe_df=universe_df,
-        aligned_dfs=aligned_dfs,
-        benchmark_df=bench_df,
-        regime_dfs=regime_dfs
-    )
-    res = engine.run()
+    engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
+    results = engine.run()
+    equity = results["equity_df"]
+    rf_returns = pd.to_numeric(equity["liquidbees_close"], errors="coerce").pct_change(fill_method=None)
     metrics = compute_full_metrics(
-        equity_df=res["equity_df"],
-        trades_df=res["trades_df"],
+        equity_df=equity,
+        trades_df=results["trades_df"],
+        benchmark_equity=equity["bench_equity"],
         starting_capital=cfg.backtest.initial_capital,
-        rf_annual=cfg.data.cash_annual_rate
+        risk_free_returns=rf_returns,
+        benchmark_return_type=cfg.data.benchmark_return_type,
     )
+    metrics["total_execution_costs"] = float(results.get("total_costs", 0.0))
     return {
         "experiment_id": exp_id,
         "total_return": metrics["total_return"],
@@ -50,125 +46,77 @@ def run_experiment(
         "sharpe": metrics["sharpe"],
         "calmar": metrics["calmar"],
         "n_trades": metrics["trade_metrics"]["n_trades"],
-        "hit_rate": metrics["trade_metrics"]["hit_rate"]
+        "hit_rate": metrics["trade_metrics"]["hit_rate"],
+        "turnover": metrics["turnover"],
+        "alpha": metrics["benchmark_metrics"].get("alpha", 0.0),
+        "beta": metrics["benchmark_metrics"].get("beta", 0.0),
     }
 
 
 def run_all_sweeps(
     config_path: str = "config/strategy_v1.yaml",
     sweep_id: Optional[str] = None,
-    output_dir: str = "output/sweeps"
+    output_dir: str = "output/sweeps",
 ) -> pd.DataFrame:
     base_cfg = load_config(config_path)
-    universe_df = pd.read_csv(base_cfg.universe.file)
-    cache_mgr = CacheManager()
-
-    bench_df = download_ticker(base_cfg.data.benchmark, start=base_cfg.data.start_date, cache_mgr=cache_mgr)
-    etf_dfs = {t: download_ticker(t, start=base_cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
-    aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
-    regime_dfs = download_regime_benchmarks(
-        universe_df, base_cfg.regime, base_cfg.data.benchmark, bench_df,
-        start=base_cfg.data.start_date, cache_mgr=cache_mgr
-    )
-
+    cache = CacheManager()
+    universe, aligned, regimes, benchmark = _load_data(base_cfg, cache)
     results = []
 
-    # Baseline
-    console.print("[cyan]Running Baseline...[/cyan]")
-    res_base = run_experiment("Baseline", base_cfg, aligned_dfs, bench_df, universe_df, regime_dfs)
-    results.append(res_base)
+    def run(label: str, cfg: StrategyConfig) -> None:
+        console.print(f"[cyan]Running {label}...[/cyan]")
+        results.append(run_experiment(label, cfg, aligned, benchmark, universe, regimes))
 
-    # E1: Ranking weights
-    e1_weights = [
-        ("E1_w_10_40_30_20", {"m1": 0.10, "m3": 0.40, "m6": 0.30, "m12": 0.20}),
-        ("E1_w_00_40_40_20", {"m1": 0.00, "m3": 0.40, "m6": 0.40, "m12": 0.20}),
-        ("E1_w_20_30_30_20", {"m1": 0.20, "m3": 0.30, "m6": 0.30, "m12": 0.20}),
-        ("E1_w_25_25_25_25", {"m1": 0.25, "m3": 0.25, "m6": 0.25, "m12": 0.25}),
+    run("Baseline", base_cfg)
+    weight_sets = [
+        ("weights_default", (0.10, 0.40, 0.40, 0.10)),
+        ("weights_equal", (0.25, 0.25, 0.25, 0.25)),
+        ("weights_intermediate", (0.00, 0.35, 0.45, 0.20)),
     ]
-    for name, w in e1_weights:
-        c = deepcopy(base_cfg)
-        c.ranking.weights.m1 = w["m1"]
-        c.ranking.weights.m3 = w["m3"]
-        c.ranking.weights.m6 = w["m6"]
-        c.ranking.weights.m12 = w["m12"]
-        results.append(run_experiment(name, c, aligned_dfs, bench_df, universe_df, regime_dfs))
+    for name, weights in weight_sets:
+        cfg = deepcopy(base_cfg)
+        cfg.ranking.weights.m1, cfg.ranking.weights.m3, cfg.ranking.weights.m6, cfg.ranking.weights.m12 = weights
+        run(name, cfg)
 
-    # E2: Phase 3 lagged momentum sensitivity (0 vs 5 sessions)
-    for skip in [0, 5]:
-        c = deepcopy(base_cfg)
-        c.ranking.skip_recent_days = skip
-        results.append(run_experiment(f"E2_skip_{skip}d", c, aligned_dfs, bench_df, universe_df, regime_dfs))
+    for risk in (0.015, 0.02, 0.025):
+        cfg = deepcopy(base_cfg)
+        cfg.portfolio.risk_per_trade_pct = risk
+        run(f"risk_{risk:.1%}", cfg)
 
-    # E3: Volatility adjust
-    for vol_adj in [True, False]:
-        c = deepcopy(base_cfg)
-        c.ranking.volatility_adjust = vol_adj
-        results.append(run_experiment(f"E3_vol_adj_{vol_adj}", c, aligned_dfs, bench_df, universe_df, regime_dfs))
+    for rank_exit in (8, 10, 12):
+        cfg = deepcopy(base_cfg)
+        cfg.exits.rank_exit.exit_if_rank_worse_than = rank_exit
+        run(f"rank_exit_{rank_exit}", cfg)
 
-    # E7: Initial hard-stop sensitivity; v2 trailing logic remains SMA50.
-    for stop_pct in [0.08, 0.10, 0.12]:
-        c = deepcopy(base_cfg)
-        c.exits.initial_stop.mode = "percent"
-        c.exits.initial_stop.percent = stop_pct
-        results.append(run_experiment(f"E7_hard_stop_{int(stop_pct * 100)}pct", c, aligned_dfs, bench_df, universe_df, regime_dfs))
+    for slip in (0.001, 0.002, 0.003):
+        cfg = deepcopy(base_cfg)
+        cfg.execution.slippage_pct_per_side = slip
+        run(f"slippage_{slip:.1%}", cfg)
 
-    # E8: Rank exit band
-    for rk in [6, 8, 10, 12]:
-        c = deepcopy(base_cfg)
-        c.exits.rank_exit.exit_rank = rk
-        results.append(run_experiment(f"E8_exit_rank_{rk}", c, aligned_dfs, bench_df, universe_df, regime_dfs))
+    for max_positions in (3, 5, 7):
+        cfg = deepcopy(base_cfg)
+        cfg.portfolio.max_positions = max_positions
+        cfg.portfolio.select_top_n = max_positions
+        run(f"positions_{max_positions}", cfg)
 
-    # E10: Number of positions
-    for n_pos in [4, 5, 6, 8]:
-        c = deepcopy(base_cfg)
-        c.portfolio.max_positions = n_pos
-        results.append(run_experiment(f"E10_positions_{n_pos}", c, aligned_dfs, bench_df, universe_df, regime_dfs))
+    result_frame = pd.DataFrame(results)
+    run_id = sweep_id or datetime.now().strftime("%Y%m%d_%H%M%S")
+    output = Path(output_dir) / run_id
+    output.mkdir(parents=True, exist_ok=True)
+    result_frame.to_csv(output / "results.csv", index=False)
 
-    # E12: Regime filter
-    for reg in [True, False]:
-        c = deepcopy(base_cfg)
-        c.regime.enabled = reg
-        results.append(run_experiment(f"E12_regime_{reg}", c, aligned_dfs, bench_df, universe_df, regime_dfs))
-
-    # E13: Sizing
-    for sz in ["equal_weight", "inverse_vol"]:
-        c = deepcopy(base_cfg)
-        c.portfolio.sizing = sz
-        results.append(run_experiment(f"E13_sizing_{sz}", c, aligned_dfs, bench_df, universe_df, regime_dfs))
-
-    df_res = pd.DataFrame(results)
-
-    # Save
-    sid = sweep_id or datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_dir = Path(output_dir) / sid
-    out_dir.mkdir(parents=True, exist_ok=True)
-    csv_file = out_dir / "results.csv"
-    df_res.to_csv(csv_file, index=False)
-
-    # Display Rich Table
-    tbl = Table(title=f"Parameter Sweep Results (Run: {sid})", header_style="bold yellow")
-    tbl.add_column("Experiment ID", style="bold")
-    tbl.add_column("CAGR", justify="right")
-    tbl.add_column("Max DD", justify="right")
-    tbl.add_column("Sharpe", justify="right")
-    tbl.add_column("Calmar", justify="right")
-    tbl.add_column("Trades", justify="right")
-    tbl.add_column("Win Rate", justify="right")
-
-    for _, row in df_res.iterrows():
-        tbl.add_row(
-            row["experiment_id"],
-            f"{row['cagr']*100:+.2f}%",
-            f"{row['max_drawdown']*100:.2f}%",
-            f"{row['sharpe']:.2f}",
-            f"{row['calmar']:.2f}",
-            str(int(row["n_trades"])),
-            f"{row['hit_rate']*100:.1f}%"
+    table = Table(title=f"Rotation Rule Sensitivities ({run_id})", header_style="bold yellow")
+    for column in ("Experiment ID", "CAGR", "Max DD", "Sharpe", "Calmar", "Trades", "Win Rate", "Turnover"):
+        table.add_column(column, justify="right" if column != "Experiment ID" else "left")
+    for _, row in result_frame.iterrows():
+        table.add_row(
+            row["experiment_id"], f"{row['cagr']*100:+.2f}%", f"{row['max_drawdown']*100:.2f}%",
+            f"{row['sharpe']:.2f}", f"{row['calmar']:.2f}", str(int(row["n_trades"])),
+            f"{row['hit_rate']*100:.1f}%", f"{row['turnover']:.2f}x",
         )
-
-    console.print(tbl)
-    console.print(f"[green]✓ Sweeps completed and saved to {csv_file}[/green]")
-    return df_res
+    console.print(table)
+    console.print(f"[green]Sweeps saved to {output / 'results.csv'}[/green]")
+    return result_frame
 
 
 if __name__ == "__main__":
