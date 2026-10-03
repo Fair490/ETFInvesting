@@ -77,5 +77,3 @@ def test_align_universe_max_ffill():
     # Day 1 and 2 should be forward-filled from Day 0
     assert res_df.loc[bench_dates[1], "Close"] is not np.nan
     assert res_df.loc[bench_dates[1], "Close"] == 50.0
-    assert bool(res_df.loc[bench_dates[1], "valid_close"]) is False
-    assert bool(res_df.loc[bench_dates[0], "valid_close"]) is True

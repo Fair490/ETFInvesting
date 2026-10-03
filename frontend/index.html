@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NSE ETF Momentum Rotation v1.0</title>
+  <title>ETF Momentum Scanner & Backtester (v1)</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📈</text></svg>">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -39,7 +39,7 @@
             <h1 class="text-base font-bold text-white tracking-wide">ETF MOMENTUM SYSTEM</h1>
             <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">v1.0</span>
           </div>
-          <p class="text-xs text-gray-400">34 NSE ETFs • Weekly momentum rotation • Nifty 500 benchmark</p>
+          <p class="text-xs text-gray-400">34 NSE ETFs • Nifty 500 Benchmark • Dual-Engine Architecture</p>
         </div>
       </div>
 
@@ -68,7 +68,7 @@
           <i data-lucide="shield-check" class="w-5 h-5"></i>
         </div>
         <div>
-          <div class="text-[11px] text-gray-400 uppercase font-semibold tracking-wider">Nifty 500 Regime</div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold tracking-wider">Benchmark Regime</div>
           <div class="text-sm font-bold mt-0.5" id="regimeBadge">
             <span class="text-gray-400">Checking...</span>
           </div>
@@ -113,7 +113,7 @@
           <i data-lucide="shopping-bag" class="w-4 h-4 text-emerald-400"></i>
           <span>Execution Action Sheet (Next Open Fill)</span>
         </h2>
-        <div class="text-right"><span class="text-xs text-gray-400">Top 5 • 2% equity risk / trade • 30% ETF max</span><div id="scanSignalDate" class="text-[10px] text-gray-500 mt-1"></div></div>
+        <span class="text-xs text-gray-400">Max 6 Positions • Equal Weight (16.7%) • Theme Caps ≤ 2</span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="actionCardsContainer">
         <div class="text-xs text-gray-500 italic p-3">Run scan to compute action sheet triggers...</div>
@@ -140,7 +140,7 @@
       </button>
       <button id="tabBtnSweeps" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
         <i data-lucide="sliders" class="w-4 h-4"></i>
-        <span>Parameter Sweeps</span>
+        <span>Parameter Sweeps (E1–E15)</span>
       </button>
       <button id="tabBtnGuide" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-gray-400 hover:text-white flex items-center space-x-2 px-1 whitespace-nowrap">
         <i data-lucide="book-open" class="w-4 h-4"></i>
@@ -155,7 +155,7 @@
         <div class="flex flex-wrap items-center gap-1.5" id="filterChips">
           <button data-filter="all" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium filter-btn">All (34)</button>
           <button data-filter="qualified" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Qualified Only</button>
-          <button data-filter="top5" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Top 5 Qualified</button>
+          <button data-filter="top6" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Top 6 (Execution)</button>
           <button data-filter="equity" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Sectoral Equities</button>
           <button data-filter="commodity" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Commodities (Gold/Silver)</button>
           <button data-filter="debt" class="px-2.5 py-1 rounded-lg bg-dark-700 text-gray-400 hover:text-white font-medium filter-btn">Debt / Cash</button>
@@ -182,7 +182,7 @@
               <th class="py-3 px-3 text-right">Vol (6M)</th>
               <th class="py-3 px-3 text-right">Score</th>
               <th class="py-3 px-3 text-right">ADTV (Cr)</th>
-              <th class="py-3 px-3 text-center" title="Weekly close > rising SMA30W / within 20% of 52-week high / mapped regime">Filters (30W/Rise/52W/Regime)</th>
+              <th class="py-3 px-3 text-center" title="150d SMA / Rising 150d / 200d SMA / 52w High (≤15%) / 6M Return (>0)">Filters (150/Rise/200/52w/6m)</th>
               <th class="py-3 px-3 text-center">Qualified</th>
             </tr>
           </thead>
@@ -198,7 +198,7 @@
           </tbody>
         </table>
       </div>
-      <p class="text-[11px] text-gray-500 italic">💡 Click any ETF row to inspect SMA30W, ATR14 × 3 Supertrend, and the 52-week high. Weekly signals use the last completed week.</p>
+      <p class="text-[11px] text-gray-500 italic">💡 Click on any ETF row to inspect interactive historical chart & indicators (SMA150, SMA200, 52W High).</p>
     </section>
 
     <!-- VIEW 2: BACKTEST -->
@@ -206,7 +206,7 @@
       <div class="flex items-center justify-between bg-dark-800 border border-gray-800 p-4 rounded-xl">
         <div>
           <h3 class="text-sm font-bold text-white uppercase tracking-wider">Backtest Simulation Engine</h3>
-          <p class="text-xs text-gray-400">Weekly close signals → next-session open fills • 0.2% adverse slippage / side • actual LIQUIDBEES reserve</p>
+          <p class="text-xs text-gray-400">Strict no-lookahead event loop: Signal at Close (t) → Fill at Open (t+1)</p>
         </div>
         <button id="btnRunBacktest" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg flex items-center space-x-1.5 transition shadow">
           <i data-lucide="play" class="w-4 h-4" id="iconBacktest"></i>
@@ -236,7 +236,7 @@
 
       <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
         <div class="flex items-center justify-between mb-4">
-            <h3 id="equityChartTitle" class="text-sm font-bold text-white uppercase tracking-wider">Equity Curve vs Nifty 500 price index</h3>
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Equity Curve vs Benchmark (^CRSLDX)</h3>
           <div class="flex items-center space-x-4 text-xs">
             <span class="flex items-center space-x-1.5 text-emerald-400"><span class="w-3 h-0.5 bg-emerald-500 inline-block"></span><span>Strategy</span></span>
             <span class="flex items-center space-x-1.5 text-gray-400"><span class="w-3 h-0.5 bg-gray-500 border-dashed inline-block"></span><span>Benchmark</span></span>
@@ -244,31 +244,6 @@
         </div>
         <div class="h-80 relative">
           <canvas id="equityChart"></canvas>
-        </div>
-        <p class="text-[10px] text-gray-500 mt-2">Benchmark return series is labeled as a price index where TRI data is unavailable. Next-open fills assume full execution; iNAV limits and non-fills are not modeled.</p>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider mb-3">Drawdown Overlay</h3>
-          <div class="h-64 relative"><canvas id="drawdownChart" aria-label="Strategy and Nifty 500 drawdown overlay"></canvas></div>
-        </div>
-        <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider mb-3">Rolling 12-Month Excess Return</h3>
-          <div class="h-64 relative"><canvas id="excessReturnChart" aria-label="Rolling twelve month strategy excess return"></canvas></div>
-        </div>
-      </div>
-
-      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Calendar-Year Returns</h3>
-          <span class="text-[10px] text-gray-500">Matched period • Nifty 500 benchmark return type shown above</span>
-        </div>
-        <div class="overflow-x-auto border border-gray-800 rounded-lg">
-          <table class="w-full text-xs text-left">
-            <thead class="bg-dark-700/70 text-gray-400 uppercase font-semibold"><tr><th class="py-2.5 px-3">Year</th><th class="py-2.5 px-3 text-right">Strategy</th><th class="py-2.5 px-3 text-right">Nifty 500</th></tr></thead>
-            <tbody id="yearlyReturnsTableBody" class="divide-y divide-gray-800 font-mono"><tr><td colspan="3" class="text-center py-4 text-gray-500">Run the backtest to load yearly returns.</td></tr></tbody>
-          </table>
         </div>
       </div>
 
@@ -339,7 +314,7 @@
               </span>
               <h3 class="text-sm font-bold text-white uppercase tracking-wider">Custom Strategy Tester & Weightage Playground</h3>
             </div>
-            <p class="text-xs text-gray-400 mt-1">Customize only the cross-sectional momentum weights and rank-exit threshold. All v1.0 filters, Supertrend, risk sizing, regime, and execution rules remain fixed.</p>
+            <p class="text-xs text-gray-400 mt-1">Interactively customize momentum weights (1M, 3M, 6M, 12M) and risk stops. Runs a full backtest simulation and logs it for comparison.</p>
           </div>
           <div class="flex items-center space-x-2">
             <button id="btnAutoNormalize" class="px-3 py-1.5 bg-dark-700 hover:bg-dark-600 text-gray-200 text-xs rounded-lg font-medium border border-gray-700 transition">
@@ -461,16 +436,16 @@
 
           <div>
             <label class="block text-xs font-medium text-gray-400 mb-1">Strategy Name</label>
-            <input type="text" id="customName" class="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-medium" value="ETF Rotation v1.0 Custom" placeholder="Enter run title...">
+            <input type="text" id="customName" class="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-medium" value="Aggressive 3M/6M Run" placeholder="Enter run title...">
           </div>
 
           <div>
             <label class="block text-xs font-medium text-gray-400 mb-1">Load Preset Combination</label>
             <select id="presetWeightsSelect" class="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500">
               <option value="custom">-- Custom Combination --</option>
-              <option value="default" selected>NSE ETF Rotation v1.0 (10% 1M, 40% 3M, 40% 6M, 10% 12M)</option>
+              <option value="default" selected>Build Spec Default (10% 1M, 40% 3M, 30% 6M, 20% 12M)</option>
               <option value="equal">Equal Weight (25% 1M, 25% 3M, 25% 6M, 25% 12M)</option>
-              <option value="intermediate">Intermediate Focus (0% 1M, 35% 3M, 45% 6M, 20% 12M)</option>
+              <option value="intermediate">Intermediate Focus (0% 1M, 40% 3M, 40% 6M, 20% 12M)</option>
               <option value="short">Short-Term Momentum (30% 1M, 40% 3M, 20% 6M, 10% 12M)</option>
               <option value="long">Long-Term Trend (0% 1M, 20% 3M, 40% 6M, 40% 12M)</option>
             </select>
@@ -490,7 +465,7 @@
               <i data-lucide="percent" class="w-3.5 h-3.5 text-cyan-400"></i>
               <span>Lookback Momentum Weights (Total must sum to 100%)</span>
             </div>
-            <span class="text-[11px] text-gray-400 font-mono">Weighted z-score of return ÷ 126-session vol</span>
+            <span class="text-[11px] text-gray-400 font-mono">Score = ∑ w_i × (R_i / vol_6m)</span>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -503,7 +478,7 @@
               <input type="range" id="sliderW1" min="0" max="100" step="5" value="10" class="w-full accent-emerald-500 cursor-pointer">
               <div class="flex justify-between text-[10px] text-gray-500">
                 <span>0%</span>
-                <span>21-session lookback; no skipped sessions</span>
+                <span>21-day skip filter</span>
                 <span>100%</span>
               </div>
             </div>
@@ -526,9 +501,9 @@
             <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-medium text-gray-300">6-Month Return (w_6m)</span>
-                <span id="labelW6" class="font-bold text-emerald-400 font-mono">40%</span>
+                <span id="labelW6" class="font-bold text-emerald-400 font-mono">30%</span>
               </div>
-              <input type="range" id="sliderW6" min="0" max="100" step="5" value="40" class="w-full accent-emerald-500 cursor-pointer">
+              <input type="range" id="sliderW6" min="0" max="100" step="5" value="30" class="w-full accent-emerald-500 cursor-pointer">
               <div class="flex justify-between text-[10px] text-gray-500">
                 <span>0%</span>
                 <span>Medium trend</span>
@@ -540,9 +515,9 @@
             <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-medium text-gray-300">12-Month Return (w_12m)</span>
-                <span id="labelW12" class="font-bold text-emerald-400 font-mono">10%</span>
+                <span id="labelW12" class="font-bold text-emerald-400 font-mono">20%</span>
               </div>
-              <input type="range" id="sliderW12" min="0" max="100" step="5" value="10" class="w-full accent-emerald-500 cursor-pointer">
+              <input type="range" id="sliderW12" min="0" max="100" step="5" value="20" class="w-full accent-emerald-500 cursor-pointer">
               <div class="flex justify-between text-[10px] text-gray-500">
                 <span>0%</span>
                 <span>Annual structural trend</span>
@@ -553,43 +528,52 @@
         </div>
       </div>
 
-      <!-- Active v1.0 risk, rank, exits and execution summary -->
+      <!-- Advanced Exit Parameters Row -->
       <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 space-y-4 shadow-lg">
         <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center space-x-1.5 border-b border-gray-800 pb-2">
           <i data-lucide="shield-alert" class="w-3.5 h-3.5 text-amber-400"></i>
-          <span>Fixed v1.0 Risk & Exit Rules</span>
+          <span>Exit & Risk Parameters</span>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
-            <span class="text-xs text-gray-400 font-medium block">Risk per trade</span>
-            <div class="text-sm font-bold text-rose-300 font-mono py-2">2% of current equity</div>
-            <span class="text-[10px] text-gray-500 block">Entry-to-Supertrend distance; ETF weight capped at 30%</span>
-          </div>
-          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
-            <span class="text-xs text-gray-400 font-medium block">Daily initial / trailing exit</span>
-            <div class="text-sm font-bold text-amber-300 font-mono py-2">Close &lt; Supertrend</div>
-            <span class="text-[10px] text-gray-500 block">ATR14 × 3; stop line ratchets upward only</span>
-          </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
             <div class="flex justify-between text-xs">
-              <span class="text-gray-400 font-medium">Weekly rank exit</span>
-              <span id="labelExitRank" class="font-bold text-purple-400 font-mono">Rank &gt;10</span>
+              <span class="text-gray-400 font-medium">Exit 2: Hard Stop</span>
+              <span id="labelHardStop" class="font-bold text-rose-400 font-mono">15%</span>
             </div>
-            <input type="range" id="sliderExitRank" min="1" max="20" step="1" value="10" class="w-full accent-purple-500 cursor-pointer">
-            <span class="text-[10px] text-gray-500 block">Exit only when rank is worse; rank 10 remains held</span>
+            <input type="range" id="sliderHardStop" min="5" max="30" step="1" value="15" class="w-full accent-rose-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">From fill price</span>
           </div>
+
           <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
-            <span class="text-xs text-gray-400 font-medium block">Weekly trend / entry regime</span>
-            <div class="text-sm font-bold text-cyan-300 font-mono py-2">Close &gt; rising SMA30W</div>
-            <span class="text-[10px] text-gray-500 block">Entries need 2 closes above mapped 200DMA; regime-off does not force exits</span>
+            <div class="flex justify-between text-xs">
+              <span class="text-gray-400 font-medium">Exit 3: Trailing Stop</span>
+              <span id="labelTrailStop" class="font-bold text-amber-400 font-mono">20%</span>
+            </div>
+            <input type="range" id="sliderTrailStop" min="5" max="35" step="1" value="20" class="w-full accent-amber-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">From highest close</span>
           </div>
+
           <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
-            <span class="text-xs text-gray-400 font-medium block">Cash / execution</span>
-            <div class="text-sm font-bold text-emerald-300 font-mono py-2">LIQUIDBEES • 2.5% buffer</div>
-            <span class="text-[10px] text-gray-500 block">Next-open proxy, 0.2% slippage/side; iNAV limits/non-fills not modeled</span>
+            <div class="flex justify-between text-xs">
+              <span class="text-gray-400 font-medium">Exit 1: Monthly Exit Rank</span>
+              <span id="labelExitRank" class="font-bold text-purple-400 font-mono">Top 6</span>
+            </div>
+            <input type="range" id="sliderExitRank" min="3" max="15" step="1" value="6" class="w-full accent-purple-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">Liquidated if falls past rank</span>
+          </div>
+
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <span class="text-xs text-gray-400 font-medium block">Volatility Adjustment</span>
+            <div class="flex items-center space-x-2 pt-1">
+              <input type="checkbox" id="checkVolAdj" checked class="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-400 accent-emerald-500">
+              <label for="checkVolAdj" class="text-xs text-gray-300">Divide raw return by vol_6m</label>
+            </div>
+            <span class="text-[10px] text-gray-500 block">Downweights volatile spikes</span>
           </div>
         </div>
       </div>
+
 
     </section>
 
@@ -689,8 +673,8 @@
     <section id="viewSweeps" class="space-y-4 hidden">
       <div class="flex items-center justify-between bg-dark-800 border border-gray-800 p-4 rounded-xl">
         <div>
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Parameter Experiments & Robustness Sweeps</h3>
-          <p class="text-xs text-gray-400">Sensitivity runs vary momentum weights, risk budget, rank-exit threshold, slippage, and position count around the active v1.0 rules.</p>
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Parameter Experiments & Robustness Sweeps (E1–E15)</h3>
+          <p class="text-xs text-gray-400">Verifies sensitivity across weights, skip windows, vol-adjust, ATR stops, and concentration caps.</p>
         </div>
         <button id="btnRunSweeps" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg flex items-center space-x-1.5 transition shadow">
           <i data-lucide="play" class="w-4 h-4" id="iconSweeps"></i>
@@ -726,13 +710,7 @@
             <i data-lucide="terminal" class="w-5 h-5 text-emerald-400"></i>
             <span>Architecture & Execution Guide</span>
           </h3>
-          <p class="text-xs text-gray-400 mt-1">NSE ETF Momentum Rotation v1.0 • Python backend, shared strategy core, and preserved Vite dashboard interactions.</p>
-        </div>
-
-        <div class="p-4 bg-emerald-950/20 border border-emerald-500/25 rounded-xl space-y-2">
-          <div class="text-xs font-bold text-emerald-300 uppercase tracking-wider">Active rules at a glance</div>
-          <p class="text-xs text-gray-300 leading-relaxed">Monthly liquidity leaders (252 valid sessions, ₹1 crore ADTV); weekly 30W trend and 52-week-high entry filters; mapped 200DMA regime confirmed by two closes; 10/40/40/10 volatility-adjusted cross-sectional z-score; top five positions with rank &gt;10 exits, 2% risk sizing, Supertrend ATR14 × 3, 50% bucket / 40% precious-metals caps, and LIQUIDBEES cash with a 2.5% settlement buffer. Orders use a next-open proxy with 0.2% adverse slippage per side.</p>
-          <p class="text-[10px] text-gray-400">Nifty 500 is currently a price-index benchmark; iNAV limit prices and non-fills are not modeled. Full details: <code class="text-gray-200">info/Trade_Rules_v1.0.md</code>.</p>
+          <p class="text-xs text-gray-400 mt-1">Clean separation of concerns: Python Backend (FastAPI + Strategy Core) and Modern Frontend (Vite).</p>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -744,9 +722,9 @@
             <p class="text-xs text-gray-300">Run the uvicorn development server from the repository root:</p>
             <div class="p-3 bg-dark-950 border border-gray-800 rounded font-mono text-xs text-emerald-300 select-all overflow-x-auto">
               # Windows (PowerShell / CMD):<br>
-              .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir backend<br><br>
+              .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend<br><br>
               # Linux / macOS:<br>
-              ./.venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir backend
+              ./.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend
             </div>
             <ul class="text-[11px] text-gray-400 space-y-1 list-disc list-inside">
               <li>Hosts REST endpoints at <code class="text-gray-300">http://127.0.0.1:8000</code></li>
@@ -791,7 +769,7 @@
               python -m backend.backtest --config config/strategy_v1.yaml --start 2023-01-01
             </div>
             <div class="p-3 bg-dark-950 border border-gray-800 rounded text-gray-300">
-              <div class="text-amber-400 font-bold mb-1">Pytest full suite</div>
+              <div class="text-amber-400 font-bold mb-1">Pytest (25 Tests)</div>
               pytest tests/ -v
             </div>
           </div>
@@ -816,7 +794,7 @@
             <h3 class="text-lg font-bold text-white" id="modalTicker">Ticker</h3>
             <span id="modalThemeBadge" class="text-xs px-2 py-0.5 rounded bg-gray-700 text-gray-300 font-medium">Theme</span>
           </div>
-          <p class="text-xs text-gray-400 mt-0.5" id="modalSubtitle">Daily close, SMA30W, ATR14 × 3 Supertrend & 52-week high</p>
+          <p class="text-xs text-gray-400 mt-0.5" id="modalSubtitle">Daily Close, SMA 150, SMA 200 & 52-Week High (252 Days)</p>
         </div>
         <button id="modalCloseBtn" class="p-2 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition">
           <i data-lucide="x" class="w-5 h-5"></i>
@@ -842,12 +820,12 @@
           <div class="font-bold text-white text-sm mt-0.5" id="modalCloseVal">—</div>
         </div>
         <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
-          <div class="text-[10px] text-gray-400 uppercase">SMA 30W</div>
-          <div class="font-bold text-emerald-400 text-sm mt-0.5" id="modalSma30wVal">—</div>
+          <div class="text-[10px] text-gray-400 uppercase">SMA 150</div>
+          <div class="font-bold text-emerald-400 text-sm mt-0.5" id="modalSma150Val">—</div>
         </div>
         <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
-          <div class="text-[10px] text-gray-400 uppercase">Supertrend</div>
-          <div class="font-bold text-amber-400 text-sm mt-0.5" id="modalSupertrendVal">—</div>
+          <div class="text-[10px] text-gray-400 uppercase">SMA 200</div>
+          <div class="font-bold text-amber-400 text-sm mt-0.5" id="modalSma200Val">—</div>
         </div>
         <div class="p-2.5 bg-dark-900 border border-gray-800 rounded-lg">
           <div class="text-[10px] text-gray-400 uppercase">52w High</div>
@@ -862,7 +840,7 @@
   </div>
 
   <footer class="border-t border-gray-800 bg-dark-950 py-4 text-center text-xs text-gray-500">
-    NSE ETF Momentum Rotation v1.0 • Benchmark results disclose price-index/TRI source • Historical rules are superseded
+    ETF Momentum Trading System (v1) • Separated Frontend & Backend Architecture
   </footer>
 
   <script type="module" src="/src/main.js"></script>

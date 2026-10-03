@@ -1,66 +1,65 @@
-# NSE ETF Momentum Rotation v1.0. The path is retained for compatibility.
 strategy:
-  name: nse_etf_momentum_rotation
-  version: "1.0"
+  name: etf_momentum_v1
 
 data:
   start_date: "2015-01-01"
-  benchmark: "^CRSLDX"                 # Nifty 500 price index (TRI not available in current source)
-  benchmark_return_type: "price_index"
-  cash_symbol: "LIQUIDBEES.NS"
+  benchmark: "^CRSLDX"
+  cash_mode: "flat_rate"          # flat_rate | ticker
+  cash_annual_rate: 0.06
+  cash_ticker: "LIQUIDBEES.NS"
 
 universe:
   file: "config/universe.csv"
-  min_history_days: 252
-  min_adtv_inr: 10000000               # retain previous ₹1 crore floor
-  one_etf_per_index: true
-  max_size: 50
-  liquidity_recheck: "monthly"
+  min_history_days: 260
+  min_adtv_inr: 10000000          # Rs 1 crore
 
 ranking:
   lookbacks_days: {m1: 21, m3: 63, m6: 126, m12: 252}
-  weights: {m1: 0.10, m3: 0.40, m6: 0.40, m12: 0.10}
+  weights: {m1: 0.10, m3: 0.40, m6: 0.30, m12: 0.20}
+  skip_recent_days: 0
   volatility_adjust: true
-  vol_lookback_days: 126               # annualized standard deviation
-  cross_sectional_zscore: true
+  vol_lookback_days: 126
 
 filters:
-  weekly_close_above_sma30w: {enabled: true}
-  sma30w_rising: {enabled: true}       # current 30W SMA > value four weeks earlier
-  near_52w_high: {enabled: true, max_distance: 0.20}
+  above_sma150:        {enabled: true}
+  sma150_rising:       {enabled: true, lookback_days: 20}
+  above_sma200:        {enabled: true}
+  near_52w_high:       {enabled: true, max_distance: 0.20}
+  positive_6m_return:  {enabled: true}
 
 regime:
   enabled: true
   index: "^CRSLDX"
   ma_days: 200
-  confirm_closes: 2
-  applies_to_entries_only: true
-  regime_off_forces_exit: false
+  applies_to: ["equity_sectoral"]
 
 portfolio:
-  max_positions: 5
-  select_top_n: 5
-  risk_per_trade_pct: 0.02
-  max_weight_per_etf_pct: 0.30
-  default_bucket_max_pct: 0.50
-  precious_metals_max_pct: 0.40
-  correlated_index_pairs:
-    - [NIFTY50, NIFTYNEXT50]
-    - [GOLD, SILVER]
-  settlement_buffer_pct: 0.025
-  trim_trigger_weight_pct: 0.30
-  trim_to_weight_pct: 0.25
+  max_positions: 6
+  entry_rank_limit: 6
+  max_per_theme: 2
+  max_per_asset_class: {commodity: 2, us_equity: 2}
+  sizing: "equal_weight"
+  inverse_vol_cap: 0.25
+  rebalance_offset_days: 0
 
 exits:
-  rank_exit: {enabled: true, exit_if_rank_worse_than: 10}
-  supertrend: {enabled: true, atr_period: 14, multiplier: 3.0, basis: "close"}
-  weekly_close_below_sma30w: true
+  rank_exit:       {enabled: true, exit_rank: 6}
+  weekly_trend_break: {enabled: true, ma_days: 150}
+  initial_stop:
+    mode: "percent"
+    atr_multiple: 3.0
+    percent: 0.15
+  trailing_stop:
+    mode: "percent"
+    atr_multiple: 3.0
+    percent: 0.20
+  stop_check_price: "close"
 
 execution:
   signal_time: "close"
   fill_time: "next_open"
-  limit_near_inav_proxy: true
-  slippage_pct_per_side: 0.002
+  cost_bps_per_side: 10
+  slippage_bps: 5
   fractional_units: false
 
 backtest:

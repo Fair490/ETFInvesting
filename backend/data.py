@@ -350,10 +350,6 @@ def align_universe(
             continue
 
         reindexed = df.reindex(bench_index)
-        # Preserve which benchmark sessions have an actual ETF close before
-        # forward-filling for price alignment; synthetic fills do not add history.
-        observed_close = df["Close"].notna().reindex(bench_index, fill_value=False)
-        reindexed["valid_close"] = observed_close.astype(bool)
         # Forward fill at most max_ffill days
         reindexed["Close"] = reindexed["Close"].ffill(limit=max_ffill)
         reindexed["Open"] = reindexed["Open"].ffill(limit=max_ffill).fillna(reindexed["Close"])
@@ -367,44 +363,6 @@ def align_universe(
 
 
 def compute_adtv(df: pd.DataFrame, window: int = 63) -> pd.Series:
-    """Average daily traded value over a full ``window`` of sessions."""
+    """Average daily traded value (rolling mean of Close * Volume in INR)."""
     val = df["Close"] * df["Volume"]
-    return val.rolling(window, min_periods=window).mean()
-
-
-def download_regime_benchmarks(
-    universe_df: pd.DataFrame,
-    regime_cfg: Any,
-    calendar_symbol: str,
-    calendar_df: pd.DataFrame,
-    start: str,
-    cache_mgr: Optional[CacheManager] = None,
-    max_ffill: int = 3
-) -> Dict[str, pd.DataFrame]:
-    """Load each row-mapped regime index on its native market-session calendar."""
-    if not regime_cfg.enabled:
-        return {}
-
-    from .filters import row_regime_symbol
-    from .universe import normalize_universe_df
-
-    normalized = normalize_universe_df(universe_df)
-    symbols = {calendar_symbol}
-    if regime_cfg.index:
-        symbols.add(regime_cfg.index)
-    for _, row in normalized.iterrows():
-        if pd.isna(row.get("enabled", 1)) or int(row.get("enabled", 1)) != 1:
-            continue
-        symbol = row_regime_symbol(row, regime_cfg)
-        if symbol:
-            symbols.add(symbol)
-
-    # Keep each index on its own native session calendar. This preserves real
-    # consecutive closes for the regime confirmation and avoids counting
-    # forward-filled foreign-market holidays as actual closes.
-    raw_frames: Dict[str, pd.DataFrame] = {}
-    for symbol in sorted(symbols):
-        frame = calendar_df if symbol == calendar_symbol else download_ticker(symbol, start=start, cache_mgr=cache_mgr)
-        if frame is not None and not frame.empty:
-            raw_frames[symbol] = frame
-    return raw_frames
+    return val.rolling(window, min_periods=max(5, window // 2)).mean()

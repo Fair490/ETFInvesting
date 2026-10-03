@@ -14,8 +14,6 @@ let isSweeping = false;
 
 // Chart Instances
 let equityChartInstance = null;
-let drawdownChartInstance = null;
-let excessChartInstance = null;
 let customEquityChartInstance = null;
 let etfModalChartInstance = null;
 let compareEquityChartInstance = null;
@@ -155,14 +153,13 @@ async function loadScannerData() {
     if (elQual) elQual.textContent = data.qualified_count ?? '—';
 
     if (elReg) {
-      const regimeLabel = data.regime_ok ? 'ON (2 confirmed closes)' : 'OFF / unavailable';
-      const tone = data.regime_ok ? 'text-emerald-400' : 'text-rose-400';
-      const dot = data.regime_ok ? 'bg-emerald-400' : 'bg-rose-400';
-      elReg.innerHTML = `<span class="${tone} font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full ${dot} inline-block mr-1"></span>${regimeLabel}</span>`;
+      if (data.regime_ok) {
+        elReg.innerHTML = '<span class="text-emerald-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block mr-1"></span>OK (Uptrend)</span>';
+      } else {
+        elReg.innerHTML = '<span class="text-rose-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400 inline-block mr-1"></span>BLOCKED (Downtrend)</span>';
+      }
     }
 
-    const signalDate = document.getElementById('scanSignalDate');
-    if (signalDate) signalDate.textContent = data.signal_date ? `Weekly signal: ${data.signal_date} • Liquidity screen: ${data.liquidity_selection_date || '—'}` : '';
     renderActionSheet(data);
     renderRankingsTable();
   } catch (err) {
@@ -171,7 +168,7 @@ async function loadScannerData() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="11" class="text-center py-8 text-rose-400">
+          <td colspan="10" class="text-center py-8 text-rose-400">
             Failed to fetch scan results: ${err.message}.<br>
             Please ensure Python backend is running on port 8000.
           </td>
@@ -192,56 +189,59 @@ function renderActionSheet(data) {
 
   const buys = data.buy_candidates || [];
   const sells = data.sell_orders || [];
-  const cashSymbol = data.cash_symbol || 'LIQUIDBEES.NS';
-  const benchmarkType = data.benchmark_return_type === 'total_return' ? 'TRI' : 'price-index';
 
   if (buys.length === 0 && sells.length === 0) {
     container.innerHTML = `
       <div class="col-span-full p-4 bg-dark-900 border border-gray-800 rounded-xl text-center text-xs text-gray-400">
-        No immediate entry or exit orders. Idle cash is modeled as ${escapeHtml(cashSymbol)} units; maintain the 2.5% settlement buffer.
-        <div class="text-[10px] text-gray-500 mt-1">${data.signal_date ? `Weekly signal ${escapeHtml(data.signal_date)}` : ''} • Nifty 500 ${benchmarkType} benchmark</div>
+        No immediate execution orders triggered for the next open session. Portfolio remains in equilibrium.
       </div>
     `;
     return;
   }
 
   let html = '';
+
+  // Buys Card
   if (buys.length > 0) {
     html += `
       <div class="p-4 bg-emerald-950/20 border border-emerald-500/30 rounded-xl space-y-2">
-        <div class="flex items-center justify-between text-xs font-bold text-emerald-400 uppercase tracking-wider gap-2">
-          <span class="flex items-center space-x-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span><span>BUY Orders (${buys.length})</span></span>
-          <span class="text-[11px] text-gray-400 font-mono">Next Open • Risk Sized</span>
+        <div class="flex items-center justify-between text-xs font-bold text-emerald-400 uppercase tracking-wider">
+          <span class="flex items-center space-x-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
+            <span>BUY Orders (${buys.length})</span>
+          </span>
+          <span class="text-[11px] text-gray-400 font-mono">Fill: Next Open • Sizing: Equal 16.7%</span>
         </div>
-        <div class="text-[10px] text-gray-500">2% equity risk per trade • 30% maximum ETF weight • up to 5 positions</div>
         <div class="space-y-1.5 pt-1">
-          ${buys.map((ticker, idx) => {
-            const ranked = allRankings.find(row => row.ticker === ticker);
-            const rank = ranked?.rank ? `#${ranked.rank}` : `#${idx + 1}`;
-            return `
-              <div class="flex items-center justify-between bg-dark-900/80 px-3 py-2 rounded-lg border border-emerald-500/20 text-xs">
-                <span class="font-bold text-emerald-300">${rank} ${escapeHtml(ticker)}</span>
-                <span class="text-[11px] font-mono text-gray-300">Supertrend risk size</span>
+          ${buys.map((t, idx) => `
+            <div class="flex items-center justify-between bg-dark-900/80 px-3 py-2 rounded-lg border border-emerald-500/20 text-xs">
+              <div class="flex items-center space-x-2">
+                <span class="font-bold text-emerald-300">#${idx + 1} ${t}</span>
               </div>
-            `;
-          }).join('')}
+              <span class="text-[11px] font-mono text-gray-300">Target Weight: 16.7%</span>
+            </div>
+          `).join('')}
         </div>
       </div>
     `;
   }
 
+  // Sells Card
   if (sells.length > 0) {
     html += `
       <div class="p-4 bg-rose-950/20 border border-rose-500/30 rounded-xl space-y-2">
         <div class="flex items-center justify-between text-xs font-bold text-rose-400 uppercase tracking-wider">
-          <span class="flex items-center space-x-1.5"><span class="w-2 h-2 rounded-full bg-rose-400 inline-block"></span><span>SELL / EXIT Orders (${sells.length})</span></span>
+          <span class="flex items-center space-x-1.5">
+            <span class="w-2 h-2 rounded-full bg-rose-400 inline-block"></span>
+            <span>SELL / EXIT Orders (${sells.length})</span>
+          </span>
           <span class="text-[11px] text-gray-400 font-mono">Fill: Next Open</span>
         </div>
         <div class="space-y-1.5 pt-1">
-          ${sells.map(order => `
+          ${sells.map(s => `
             <div class="flex items-center justify-between bg-dark-900/80 px-3 py-2 rounded-lg border border-rose-500/20 text-xs">
-              <span class="font-bold text-rose-300">${escapeHtml(order.ticker)}</span>
-              <span class="text-[11px] text-rose-400 font-mono">${escapeHtml(order.reason || 'Exit triggered')}</span>
+              <span class="font-bold text-rose-300">${s.ticker}</span>
+              <span class="text-[11px] text-rose-400 font-mono">${s.reason || 'Exit Triggered'}</span>
             </div>
           `).join('')}
         </div>
@@ -257,77 +257,76 @@ function renderRankingsTable() {
   if (!tbody) return;
 
   const search = document.getElementById('searchInput')?.value.toLowerCase().trim() || '';
-  const topQualifiedTickers = new Set(allRankings
-    .filter(row => row.eligible && row.qualified && row.regime_ok)
-    .slice(0, 5)
-    .map(row => row.ticker));
+
   const filtered = allRankings.filter(row => {
-    if (search && !String(row.ticker || '').toLowerCase().includes(search)
-      && !String(row.bucket || row.theme || '').toLowerCase().includes(search)
-      && !String(row.index || '').toLowerCase().includes(search)) return false;
-    if (currentFilter === 'qualified') return row.qualified && row.eligible && row.regime_ok;
-    if (currentFilter === 'top5') return topQualifiedTickers.has(row.ticker);
-    if (currentFilter === 'disqualified') return !row.qualified || !row.eligible || !row.regime_ok;
-    if (currentFilter === 'equity') return ['equity_sectoral', 'equity_broad', 'intl_equity'].includes(row.asset_class);
-    if (currentFilter === 'commodity') return row.asset_class === 'commodity';
-    if (currentFilter === 'debt') return ['debt', 'debt_cash', 'cash'].includes(row.asset_class);
+    // Search query match
+    if (search && !row.ticker.toLowerCase().includes(search) && !(row.theme && row.theme.toLowerCase().includes(search))) {
+      return false;
+    }
+
+    // Filter tab
+    if (currentFilter === 'qualified') return row.qualified && row.eligible;
+    if (currentFilter === 'top6') return row.rank !== null && row.rank <= 6 && row.eligible;
+    if (currentFilter === 'disqualified') return !row.qualified || !row.eligible;
     return true;
   });
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-gray-500">No ETFs match the selected filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-gray-500">No ETFs match the selected filter.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = filtered.map(row => {
-    const isCash = row.ticker === 'LIQUIDBEES.NS';
-    const isQual = Boolean(row.qualified && row.eligible && row.regime_ok);
-    const isTop5 = topQualifiedTickers.has(row.ticker);
-    let rankBadge = '<span class="text-gray-500">—</span>';
-    if (isTop5) {
+    const isQual = Boolean(row.qualified && row.eligible);
+    const isTop6 = row.rank !== null && row.rank <= 6 && row.eligible;
+    const isCashParking = row.ticker === 'LIQUIDBEES.NS' || row.theme === 'cash';
+
+    let rankBadge = `<span class="text-gray-500">—</span>`;
+    if (isTop6) {
       rankBadge = `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">#${row.rank}</span>`;
-    } else if (row.rank !== null && row.rank !== undefined) {
+    } else if (row.rank !== null) {
       rankBadge = `<span class="text-gray-300 font-medium font-mono">#${row.rank}</span>`;
-    } else if (isCash) {
-      rankBadge = '<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">CASH</span>';
+    } else if (isCashParking) {
+      rankBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">CASH</span>`;
     }
 
     const r1 = Number(row.R_1m || 0);
     const r3 = Number(row.R_3m || 0);
     const r6 = Number(row.R_6m || 0);
     const r12 = Number(row.R_12m || 0);
-    const filterCodes = [row.weekly_close_above_sma30w, row.sma30w_rising, row.near_52w_high]
-      .map(Boolean).map(passed => passed ? 'Y' : 'N').join('');
-    const regimeLabel = row.regime_symbol === null || row.regime_symbol === undefined
-      ? '—' : (row.regime_ok ? 'ON' : 'OFF');
-    const adtv = Number(row.adtv_63);
-    const adtvCr = row.adtv_63 !== null && Number.isFinite(adtv) ? (adtv / 1e7).toFixed(2) : '—';
-    const enterable = isQual && !isCash;
-    const bucket = row.bucket || row.theme || 'general';
 
     return `
-      <tr class="hover:bg-dark-700/50 transition cursor-pointer ${isTop5 ? 'bg-emerald-950/10' : ''}" onclick="window.openEtfChart('${escapeHtml(row.ticker)}')">
+      <tr class="hover:bg-dark-700/50 transition cursor-pointer ${isTop6 ? 'bg-emerald-950/10' : ''}" onclick="window.openEtfChart('${row.ticker}')">
         <td class="py-2.5 px-3 text-center">${rankBadge}</td>
         <td class="py-2.5 px-3">
-          <div class="font-bold text-white flex items-center space-x-1.5"><span>${escapeHtml(row.ticker)}</span><i data-lucide="external-link" class="w-3 h-3 text-gray-500 hover:text-emerald-400"></i></div>
-          <div class="text-[10px] text-gray-500">${escapeHtml(bucket)} • ${escapeHtml(row.index || '—')}</div>
+          <div class="font-bold text-white flex items-center space-x-1.5">
+            <span>${row.ticker}</span>
+            <i data-lucide="external-link" class="w-3 h-3 text-gray-500 hover:text-emerald-400"></i>
+          </div>
+          <div class="text-[10px] text-gray-500">${row.asset_class || '—'}</div>
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded bg-dark-700 text-gray-300 text-[10px] font-medium border border-gray-700">${row.theme || 'general'}</span>
         </td>
         <td class="py-2.5 px-3 text-right font-mono ${r1 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_1m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono ${r3 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_3m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono ${r6 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_6m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono ${r12 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_12m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono text-gray-300">${fmtPct(row.vol_6m, 1)}</td>
-        <td class="py-2.5 px-3 text-right font-bold font-mono ${Number(row.score || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtNum(row.score, 2)}</td>
-        <td class="py-2.5 px-3 text-right font-mono text-gray-300">${adtvCr}</td>
-        <td class="py-2.5 px-3 text-center font-mono ${filterCodes.includes('N') ? 'text-amber-300' : 'text-emerald-300'}" title="Weekly close > SMA30W / SMA30W rising over 4 weeks / at least 80% of 52-week high / mapped regime">${filterCodes} / ${regimeLabel}</td>
-        <td class="py-2.5 px-3 text-center">${isCash
-          ? '<span class="px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 text-[10px] font-bold border border-blue-500/20">CASH PARK</span>'
-          : enterable
-            ? '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold border border-emerald-500/30">QUALIFIED</span>'
-            : '<span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 text-[10px] font-medium border border-rose-500/20">BLOCKED</span>'}</td>
+        <td class="py-2.5 px-3 text-right font-bold font-mono ${Number(row.composite_score || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
+          ${fmtNum(row.composite_score, 2)}
+        </td>
+        <td class="py-2.5 px-3 text-center">
+          ${isCashParking
+            ? '<span class="px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 text-[10px] font-bold border border-blue-500/20">CASH PARK</span>'
+            : isQual
+              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold border border-emerald-500/30">QUALIFIED</span>'
+              : '<span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 text-[10px] font-medium border border-rose-500/20">BLOCKED</span>'}
+        </td>
       </tr>
     `;
   }).join('');
+
   renderIcons();
 }
 
@@ -377,19 +376,19 @@ async function loadBacktest(force = false) {
     const tm = m.trade_metrics || {};
 
     const nTrades = tm.total_trades ?? tm.n_trades ?? 0;
-    const benchmark = m.benchmark_metrics || {};
+    const pf = tm.profit_factor ?? tm.payoff_ratio ?? null;
 
     if (cardsContainer) {
       cardsContainer.innerHTML = `
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Strategy CAGR</div>
           <div class="text-xl font-bold text-emerald-400 mt-0.5">${fmtPct(m.cagr, 2)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Nifty 500: ${fmtPct(benchmark.cagr, 2)} • Total: ${fmtPct(m.total_return, 1)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">Total Return: ${fmtPct(m.total_return, 1)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Max Drawdown</div>
           <div class="text-xl font-bold text-rose-400 mt-0.5">${fmtPct(m.max_drawdown, 2)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Nifty 500: ${fmtPct(benchmark.max_drawdown, 2)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">Avg Drawdown: ${fmtPct(m.avg_drawdown, 2)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
           <div class="text-[11px] text-gray-400 uppercase font-semibold">Risk-Adjusted</div>
@@ -397,18 +396,14 @@ async function loadBacktest(force = false) {
           <div class="text-[10px] text-gray-500 mt-1">Calmar: ${fmtNum(m.calmar, 2)} • Sortino: ${fmtNum(m.sortino, 2)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
-          <div class="text-[11px] text-gray-400 uppercase font-semibold">Alpha / Beta</div>
-          <div class="text-xl font-bold text-cyan-400 mt-0.5">${fmtPct(benchmark.alpha, 1)} / ${fmtNum(benchmark.beta, 2)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">Capture up/down: ${fmtNum(benchmark.up_capture, 2)} / ${fmtNum(benchmark.down_capture, 2)} • ${nTrades} trades</div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate / Trades</div>
+          <div class="text-xl font-bold text-cyan-400 mt-0.5">${fmtPct(tm.hit_rate ?? tm.win_rate, 1)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">${nTrades} Trades • PF: ${fmtNum(pf, 2)}</div>
         </div>
       `;
     }
 
-    const benchmarkLabel = data.benchmark_return_type === 'total_return' ? 'TRI' : 'price index';
-    const chartTitle = document.getElementById('equityChartTitle');
-    if (chartTitle) chartTitle.textContent = `Equity Curve vs Nifty 500 (${benchmarkLabel})`;
-    renderYearlyReturns(m.yearly_returns || {}, benchmark.yearly_returns || {});
-    renderEquityChart(data.equity_curve || [], data.benchmark_return_type || 'price_index');
+    renderEquityChart(data.equity_curve || []);
     setTradeLogTrades('backtest', data.trades || []);
   } catch (err) {
     console.error('Backtest execution error:', err);
@@ -434,98 +429,74 @@ async function loadBacktest(force = false) {
   }
 }
 
-function renderYearlyReturns(strategyReturns, benchmarkReturns) {
-  const tbody = document.getElementById('yearlyReturnsTableBody');
-  if (!tbody) return;
-  const years = [...new Set([...Object.keys(strategyReturns || {}), ...Object.keys(benchmarkReturns || {})])].sort();
-  if (years.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="3" class="text-center py-4 text-gray-500">No complete calendar-year returns for this period.</td></tr>';
-    return;
+function renderEquityChart(curve) {
+  const canvas = document.getElementById('equityChart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (equityChartInstance) {
+    equityChartInstance.destroy();
+    equityChartInstance = null;
   }
-  tbody.innerHTML = years.map(year => `
-    <tr>
-      <td class="py-2 px-3 text-gray-300">${escapeHtml(year)}</td>
-      <td class="py-2 px-3 text-right ${Number(strategyReturns[year]) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(strategyReturns[year], 2)}</td>
-      <td class="py-2 px-3 text-right ${Number(benchmarkReturns[year]) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(benchmarkReturns[year], 2)}</td>
-    </tr>
-  `).join('');
-}
 
-function renderEquityChart(curve, benchmarkReturnType = 'price_index') {
-  const benchmarkLabel = benchmarkReturnType === 'total_return'
-    ? 'Nifty 500 TRI' : 'Nifty 500 price index';
-  const labels = curve.map(point => point.date);
-  const destroyChart = chart => { if (chart) chart.destroy(); };
-  destroyChart(equityChartInstance);
-  destroyChart(drawdownChartInstance);
-  destroyChart(excessChartInstance);
-  equityChartInstance = drawdownChartInstance = excessChartInstance = null;
-
-  const baseOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    interaction: { mode: 'index', intersect: false },
-    plugins: {
-      legend: { display: false },
-      tooltip: { callbacks: { label: context => `${context.dataset.label}: ${fmtCurrency(context.raw)}` } }
-    },
-    scales: {
-      x: { grid: { color: 'rgba(55,65,81,0.2)' }, ticks: { color: '#9ca3af', maxTicksLimit: 8 } },
-      y: { grid: { color: 'rgba(55,65,81,0.2)' }, ticks: { color: '#9ca3af' } }
-    }
-  };
-
-  const equityCanvas = document.getElementById('equityChart');
-  if (equityCanvas) {
-    equityChartInstance = new Chart(equityCanvas.getContext('2d'), {
+  try {
+    equityChartInstance = new Chart(ctx, {
       type: 'line',
-      data: { labels, datasets: [
-        { label: 'Strategy Equity (₹)', data: curve.map(point => point.equity), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.05)', borderWidth: 2, pointRadius: 0, fill: true, tension: 0.1 },
-        { label: `${benchmarkLabel} (₹)`, data: curve.map(point => point.bench_equity), borderColor: '#6b7280', borderWidth: 1.5, pointRadius: 0, borderDash: [4, 4], tension: 0.1 }
-      ] },
+      data: {
+        labels: curve.map(c => c.date),
+        datasets: [
+          {
+            label: 'Strategy Equity (₹)',
+            data: curve.map(c => c.equity),
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.05)',
+            borderWidth: 2,
+            pointRadius: 0,
+            fill: true,
+            tension: 0.1
+          },
+          {
+            label: 'Benchmark Nifty 500 (₹)',
+            data: curve.map(c => c.bench_equity),
+            borderColor: '#6b7280',
+            borderWidth: 1.5,
+            pointRadius: 0,
+            borderDash: [4, 4],
+            tension: 0.1
+          }
+        ]
+      },
       options: {
-        ...baseOptions,
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: {
+          mode: 'index',
+          intersect: false,
+        },
         plugins: {
-          ...baseOptions.plugins,
-          tooltip: { callbacks: { label: context => `${context.dataset.label}: ${fmtCurrency(context.raw)}` } }
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label}: ₹${Number(ctx.raw).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+            }
+          }
         },
         scales: {
-          ...baseOptions.scales,
-          y: { ...baseOptions.scales.y, ticks: { color: '#9ca3af', callback: value => `₹${(value / 100000).toFixed(1)}L` } }
+          x: {
+            grid: { color: 'rgba(55,65,81,0.2)' },
+            ticks: { color: '#9ca3af', maxTicksLimit: 8 }
+          },
+          y: {
+            grid: { color: 'rgba(55,65,81,0.2)' },
+            ticks: {
+              color: '#9ca3af',
+              callback: (v) => '₹' + (v / 100000).toFixed(1) + 'L'
+            }
+          }
         }
       }
     });
-  }
-
-  const drawdownCanvas = document.getElementById('drawdownChart');
-  if (drawdownCanvas) {
-    drawdownChartInstance = new Chart(drawdownCanvas.getContext('2d'), {
-      type: 'line',
-      data: { labels, datasets: [
-        { label: 'Strategy drawdown', data: curve.map(point => point.strategy_drawdown), borderColor: '#f43f5e', borderWidth: 1.7, pointRadius: 0, fill: false, tension: 0.05 },
-        { label: `${benchmarkLabel} drawdown`, data: curve.map(point => point.benchmark_drawdown), borderColor: '#9ca3af', borderWidth: 1.3, borderDash: [4, 3], pointRadius: 0, fill: false, tension: 0.05 }
-      ] },
-      options: {
-        ...baseOptions,
-        plugins: { ...baseOptions.plugins, legend: { display: true, labels: { color: '#9ca3af', boxWidth: 12 } }, tooltip: { callbacks: { label: context => `${context.dataset.label}: ${fmtPct(context.raw, 2)}` } } },
-        scales: { ...baseOptions.scales, y: { ...baseOptions.scales.y, ticks: { color: '#9ca3af', callback: value => `${Number(value * 100).toFixed(0)}%` } } }
-      }
-    });
-  }
-
-  const excessCanvas = document.getElementById('excessReturnChart');
-  if (excessCanvas) {
-    excessChartInstance = new Chart(excessCanvas.getContext('2d'), {
-      type: 'line',
-      data: { labels, datasets: [
-        { label: 'Rolling 12-month excess return', data: curve.map(point => point.rolling_12m_excess_return), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1.7, pointRadius: 0, fill: true, tension: 0.05 }
-      ] },
-      options: {
-        ...baseOptions,
-        plugins: { ...baseOptions.plugins, tooltip: { callbacks: { label: context => `Excess: ${fmtPct(context.raw, 2)}` } } },
-        scales: { ...baseOptions.scales, y: { ...baseOptions.scales.y, ticks: { color: '#9ca3af', callback: value => `${Number(value * 100).toFixed(0)}%` } } }
-      }
-    });
+  } catch (err) {
+    console.error('Error rendering equity chart:', err);
   }
 }
 
@@ -535,9 +506,9 @@ function getTradeReturn(trade) {
 
 function getExitReasonCategory(reason) {
   const value = String(reason ?? '').toLowerCase();
-  if (value.includes('weekly_close_below_sma30w') || value.includes('weekly_trend_break')) return 'weekly_trend_exit';
-  if (value.includes('weekly_trim') || value.includes('bucket_cap_trim') || value.includes('pair_cap_trim')) return 'position_trim';
-  if (value.includes('supertrend')) return 'supertrend_stop';
+  if (value.includes('weekly_trend_break')) return 'weekly_trend_break';
+  if (value.includes('trailing_stop')) return 'trailing_stop';
+  if (value.includes('hard_stop') || value.includes('initial_stop') || value.includes('stop_hit')) return 'hard_stop';
   if (value.includes('rank_exit') || value.includes('ineligible') || value.includes('missing')) return 'rank_exit';
   return value.trim() || 'unclassified';
 }
@@ -627,12 +598,12 @@ function renderExitReasonBadge(reason) {
   const category = getExitReasonCategory(reason);
   const styles = {
     rank_exit: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
-    supertrend_stop: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
-    weekly_trend_exit: 'bg-blue-500/10 text-blue-300 border-blue-500/30',
-    position_trim: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+    hard_stop: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+    trailing_stop: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+    weekly_trend_break: 'bg-blue-500/10 text-blue-300 border-blue-500/30',
   };
   const tone = styles[category] || 'bg-gray-700/50 text-gray-300 border-gray-600';
-  const rawLabel = ['rank_exit', 'supertrend_stop', 'weekly_trend_exit', 'position_trim'].includes(category)
+  const rawLabel = ['rank_exit', 'hard_stop', 'trailing_stop', 'weekly_trend_break'].includes(category)
     ? category
     : String(reason || 'unclassified');
   return `<span class="inline-flex whitespace-nowrap px-2 py-1 rounded-md border text-[10px] font-bold ${tone}" title="${escapeHtml(reason || 'Unclassified exit trigger')}">${escapeHtml(rawLabel)}</span>`;
@@ -753,16 +724,21 @@ function exportTradeLogs(prefix) {
 function updateWeightSlidersUI() {
   const w1 = parseInt(document.getElementById('sliderW1')?.value || 10, 10);
   const w3 = parseInt(document.getElementById('sliderW3')?.value || 40, 10);
-  const w6 = parseInt(document.getElementById('sliderW6')?.value || 40, 10);
-  const w12 = parseInt(document.getElementById('sliderW12')?.value || 10, 10);
-  const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 10, 10);
+  const w6 = parseInt(document.getElementById('sliderW6')?.value || 30, 10);
+  const w12 = parseInt(document.getElementById('sliderW12')?.value || 20, 10);
+
+  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10);
+  const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10);
+  const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
 
   if (document.getElementById('labelW1')) document.getElementById('labelW1').textContent = `${w1}%`;
   if (document.getElementById('labelW3')) document.getElementById('labelW3').textContent = `${w3}%`;
   if (document.getElementById('labelW6')) document.getElementById('labelW6').textContent = `${w6}%`;
   if (document.getElementById('labelW12')) document.getElementById('labelW12').textContent = `${w12}%`;
 
-  if (document.getElementById('labelExitRank')) document.getElementById('labelExitRank').textContent = `Rank >${exitRank}`;
+  if (document.getElementById('labelHardStop')) document.getElementById('labelHardStop').textContent = `${hardStop}%`;
+  if (document.getElementById('labelTrailStop')) document.getElementById('labelTrailStop').textContent = `${trailStop}%`;
+  if (document.getElementById('labelExitRank')) document.getElementById('labelExitRank').textContent = `Top ${exitRank}`;
 
   const sum = w1 + w3 + w6 + w12;
   const badge = document.getElementById('weightSumBadge');
@@ -783,8 +759,8 @@ function updateWeightSlidersUI() {
 function autoNormalizeWeights() {
   let w1 = parseFloat(document.getElementById('sliderW1')?.value || 10);
   let w3 = parseFloat(document.getElementById('sliderW3')?.value || 40);
-  let w6 = parseFloat(document.getElementById('sliderW6')?.value || 40);
-  let w12 = parseFloat(document.getElementById('sliderW12')?.value || 10);
+  let w6 = parseFloat(document.getElementById('sliderW6')?.value || 30);
+  let w12 = parseFloat(document.getElementById('sliderW12')?.value || 20);
 
   const total = w1 + w3 + w6 + w12;
   if (total <= 0) return;
@@ -804,11 +780,11 @@ function autoNormalizeWeights() {
 
 function applyPresetWeights(presetKey) {
   const presets = {
-    default: { w1: 10, w3: 40, w6: 40, w12: 10, name: 'NSE ETF Rotation v1.0 (10/40/40/10)' },
-    equal: { w1: 25, w3: 25, w6: 25, w12: 25, name: 'Equal Weight (25/25/25/25)' },
-    intermediate: { w1: 0, w3: 35, w6: 45, w12: 20, name: 'Intermediate Focus (0/35/45/20)' },
+    default: { w1: 10, w3: 40, w6: 30, w12: 20, name: 'Build Spec Default (10/40/30/20)' },
+    equal: { w1: 25, w3: 25, w6: 25, w12: 25, name: 'Equal Weight Strategy (25/25/25/25)' },
+    intermediate: { w1: 0, w3: 40, w6: 40, w12: 20, name: 'Intermediate Trend Focus (0/40/40/20)' },
     short: { w1: 30, w3: 40, w6: 20, w12: 10, name: 'Short-Term Momentum (30/40/20/10)' },
-    long: { w1: 0, w3: 20, w6: 40, w12: 40, name: 'Long-Term Trend (0/20/40/40)' },
+    long: { w1: 0, w3: 20, w6: 40, w12: 40, name: 'Long-Term Structural Trend (0/20/40/40)' },
   };
 
   const p = presets[presetKey];
@@ -829,7 +805,6 @@ function renderCustomSimulationResults(data, source = 'run') {
   const runName = result.name || 'Custom Strategy';
   const metrics = result.metrics || {};
   const tradeMetrics = metrics.trade_metrics || {};
-  const benchmarkMetrics = metrics.benchmark_metrics || {};
   const trades = Array.isArray(result.trades) ? result.trades : [];
   const totalTrades = tradeMetrics.total_trades ?? tradeMetrics.n_trades ?? trades.length;
   const metricCards = document.getElementById('customMetricCards');
@@ -851,10 +826,10 @@ function renderCustomSimulationResults(data, source = 'run') {
 
   const cagr = finiteNumber(metrics.cagr);
   const cards = [
-    ['CAGR', fmtPct(metrics.cagr, 2), cagr === null ? 'text-gray-500' : (cagr >= 0 ? 'text-emerald-400' : 'text-rose-400'), `Benchmark ${fmtPct(benchmarkMetrics.cagr, 2)}`],
-    ['Max DD', fmtPct(metrics.max_drawdown, 2), 'text-rose-400', `Benchmark ${fmtPct(benchmarkMetrics.max_drawdown, 2)}`],
-    ['Sharpe', fmtNum(metrics.sharpe, 2), 'text-white', `Calmar ${fmtNum(metrics.calmar, 2)}`],
-    ['Alpha / Beta', `${fmtPct(benchmarkMetrics.alpha, 1)} / ${fmtNum(benchmarkMetrics.beta, 2)}`, 'text-cyan-400', `Up/down capture ${fmtNum(benchmarkMetrics.up_capture, 2)} / ${fmtNum(benchmarkMetrics.down_capture, 2)}`],
+    ['CAGR', fmtPct(metrics.cagr, 2), cagr === null ? 'text-gray-500' : (cagr >= 0 ? 'text-emerald-400' : 'text-rose-400'), `Total Return ${fmtPct(metrics.total_return, 1)}`],
+    ['Max DD', fmtPct(metrics.max_drawdown, 2), 'text-rose-400', `Avg DD ${fmtPct(metrics.avg_drawdown, 2)}`],
+    ['Sharpe', fmtNum(metrics.sharpe, 2), 'text-white', 'Annualized risk-adjusted return'],
+    ['Calmar', fmtNum(metrics.calmar, 2), 'text-cyan-400', 'CAGR / maximum drawdown'],
     ['Win Rate', fmtPct(tradeMetrics.hit_rate ?? tradeMetrics.win_rate, 1), 'text-emerald-400', 'Closed-trade hit rate'],
     ['Profit Factor', fmtNum(tradeMetrics.profit_factor, 2), 'text-amber-400', 'Gross wins / gross losses'],
     ['Total Trades', String(totalTrades), 'text-white', 'All closed trades'],
@@ -872,7 +847,7 @@ function renderCustomSimulationResults(data, source = 'run') {
 
   const chartTitle = document.getElementById('customChartTitle');
   if (chartTitle) chartTitle.textContent = `${runName} vs Benchmark Equity Curve`;
-  renderCustomEquityChart(runName, result.equity_curve || [], result.benchmark_return_type || 'price_index');
+  renderCustomEquityChart(runName, result.equity_curve || []);
 
   tradeLogState.custom.filter = 'all';
   tradeLogState.custom.query = '';
@@ -892,7 +867,7 @@ async function loadLatestCustomResult() {
     const listResponse = await fetch('/api/logs');
     if (!listResponse.ok) throw new Error(`HTTP ${listResponse.status}`);
     const logList = await listResponse.json();
-    const latestRun = (logList.runs || []).find(run => run.run_id && !run.run_id.startsWith('baseline_'));
+    const latestRun = (logList.runs || []).find(run => run.run_id && run.run_id !== 'baseline_v1_run');
 
     if (!latestRun) {
       customRestoreAttempted = true;
@@ -929,8 +904,8 @@ async function runCustomBacktest() {
   // Read inputs
   let w1 = parseInt(document.getElementById('sliderW1')?.value || 10, 10);
   let w3 = parseInt(document.getElementById('sliderW3')?.value || 40, 10);
-  let w6 = parseInt(document.getElementById('sliderW6')?.value || 40, 10);
-  let w12 = parseInt(document.getElementById('sliderW12')?.value || 10, 10);
+  let w6 = parseInt(document.getElementById('sliderW6')?.value || 30, 10);
+  let w12 = parseInt(document.getElementById('sliderW12')?.value || 20, 10);
 
   const total = w1 + w3 + w6 + w12;
   if (total !== 100) {
@@ -941,7 +916,10 @@ async function runCustomBacktest() {
     w12 = parseInt(document.getElementById('sliderW12').value, 10);
   }
 
-  const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 10, 10);
+  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10) / 100.0;
+  const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10) / 100.0;
+  const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
+  const volAdj = Boolean(document.getElementById('checkVolAdj')?.checked);
   const stratName = document.getElementById('customName')?.value.trim() || `Custom (${w1}/${w3}/${w6}/${w12})`;
 
   const payload = {
@@ -950,7 +928,11 @@ async function runCustomBacktest() {
     w3: w3 / 100.0,
     w6: w6 / 100.0,
     w12: w12 / 100.0,
-    exit_rank: exitRank
+    initial_stop_pct: hardStop,
+    trailing_stop_pct: trailStop,
+    exit_rank: exitRank,
+    volatility_adjust: volAdj,
+    skip_recent_days: 0
   };
 
   try {
@@ -984,7 +966,7 @@ async function runCustomBacktest() {
   }
 }
 
-function renderCustomEquityChart(strategyName, curve, benchmarkReturnType = 'price_index') {
+function renderCustomEquityChart(strategyName, curve) {
   const canvas = document.getElementById('customEquityChart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -1010,7 +992,7 @@ function renderCustomEquityChart(strategyName, curve, benchmarkReturnType = 'pri
             tension: 0.1
           },
           {
-            label: `Nifty 500 ${benchmarkReturnType === 'total_return' ? 'TRI' : 'price index'} (₹)`,
+            label: 'Benchmark Nifty 500 (₹)',
             data: curve.map(c => c.bench_equity),
             borderColor: '#6b7280',
             borderWidth: 1.5,
@@ -1107,9 +1089,7 @@ function renderCompareLogsTable() {
       ? `${(w.m1 * 100).toFixed(0)} / ${(w.m3 * 100).toFixed(0)} / ${(w.m6 * 100).toFixed(0)} / ${(w.m12 * 100).toFixed(0)}`
       : '—';
 
-    const stopsStr = p.strategy_version
-      ? `${fmtPct(p.risk_per_trade_pct, 1)} risk / ${p.supertrend || 'ATR14 × 3'} (rank >${p.exit_rank ?? 10})`
-      : 'Historical rules (superseded)';
+    const stopsStr = `${p.initial_stop || '15%'} / ${p.trailing_stop || '20%'} (R≤${p.exit_rank || 6})`;
     const color = PALETTE[idx % PALETTE.length];
 
     return `
@@ -1370,7 +1350,7 @@ function renderComparativeBarChart(selectedRuns) {
 }
 
 // ==========================================
-// 5. PARAMETER SWEEPS
+// 5. PARAMETER SWEEPS (E1–E15)
 // ==========================================
 async function loadSweeps(force = false) {
   if (isSweeping) return;
@@ -1477,10 +1457,10 @@ async function openEtfModal(ticker, timeframe = 'daily') {
   const subElem = document.getElementById('modalSubtitle');
   if (subElem) {
     const titles = {
-      daily: 'Daily Close, 30-week SMA, Supertrend and 52-Week High',
-      weekly: 'Weekly Close, 30-week SMA, Supertrend and 52-Week High',
-      monthly: 'Monthly Close with 30-week trend, Supertrend and 52-Week High',
-      yearly: 'Yearly Close with 30-week trend, Supertrend and 52-Week High'
+      daily: 'Daily Close, SMA 150, SMA 200 & 52-Week High (252 Days)',
+      weekly: 'Weekly Close, SMA 150, SMA 200 & 52-Week High (156 Weeks)',
+      monthly: 'Monthly Close, SMA 150, SMA 200 & 52-Week High (60 Months)',
+      yearly: 'Yearly Close, SMA 150, SMA 200 & 52-Week High (Historical)'
     };
     subElem.textContent = titles[timeframe] || titles.daily;
   }
@@ -1492,15 +1472,15 @@ async function openEtfModal(ticker, timeframe = 'daily') {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
-    const lastClose = data.close?.[data.close.length - 1];
-    const lastSma30w = data.sma_30w?.[data.sma_30w.length - 1];
-    const lastSupertrend = data.supertrend?.[data.supertrend.length - 1];
-    const lastHigh52 = data.high_52w?.[data.high_52w.length - 1];
+    const lastClose = data.close ? data.close[data.close.length - 1] : null;
+    const lastSma150 = data.sma_150 ? data.sma_150[data.sma_150.length - 1] : null;
+    const lastSma200 = data.sma_200 ? data.sma_200[data.sma_200.length - 1] : null;
+    const lastHigh52 = data.high_52w ? data.high_52w[data.high_52w.length - 1] : null;
 
-    document.getElementById('modalCloseVal').textContent = fmtPrice(lastClose);
-    document.getElementById('modalSma30wVal').textContent = fmtPrice(lastSma30w);
-    document.getElementById('modalSupertrendVal').textContent = fmtPrice(lastSupertrend);
-    document.getElementById('modalHigh52Val').textContent = fmtPrice(lastHigh52);
+    document.getElementById('modalCloseVal').textContent = lastClose ? `₹${Number(lastClose).toFixed(2)}` : '—';
+    document.getElementById('modalSma150Val').textContent = lastSma150 ? `₹${Number(lastSma150).toFixed(2)}` : '—';
+    document.getElementById('modalSma200Val').textContent = lastSma200 ? `₹${Number(lastSma200).toFixed(2)}` : '—';
+    document.getElementById('modalHigh52Val').textContent = lastHigh52 ? `₹${Number(lastHigh52).toFixed(2)}` : '—';
 
     const canvas = document.getElementById('etfModalChart');
     if (!canvas) return;
@@ -1524,21 +1504,19 @@ async function openEtfModal(ticker, timeframe = 'daily') {
             tension: 0.1
           },
           {
-            label: 'SMA 30W',
-            data: data.sma_30w,
+            label: 'SMA 150',
+            data: data.sma_150,
             borderColor: '#10b981',
             borderWidth: 1.5,
             pointRadius: 0,
-            spanGaps: true,
             tension: 0.1
           },
           {
-            label: 'Supertrend (ATR14 × 3)',
-            data: data.supertrend,
+            label: 'SMA 200',
+            data: data.sma_200,
             borderColor: '#f59e0b',
             borderWidth: 1.5,
             pointRadius: 0,
-            spanGaps: true,
             tension: 0.1
           },
           {
@@ -1678,7 +1656,7 @@ function initApp() {
   });
 
   // Custom Weightage Playground
-  ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderExitRank'].forEach(id => {
+  ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderTrailStop', 'sliderExitRank'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', updateWeightSlidersUI);
   });
 

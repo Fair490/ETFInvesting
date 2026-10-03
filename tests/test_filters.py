@@ -1,97 +1,63 @@
-"""Tests for v1.0 weekly entry filters and consecutive-close regime gates."""
+"""
+Unit tests for filters.py
+"""
 
-import numpy as np
 import pandas as pd
 
 from backend.config import FiltersConfig, RegimeConfig
-from backend.filters import (
-    check_regime,
-    evaluate_etf_filters,
-    is_entry_allowed_by_regime,
-    regime_benchmark_symbol,
-    row_regime_symbol,
-)
+from backend.filters import check_regime, evaluate_etf_filters, is_entry_allowed_by_regime
 
 
-def test_weekly_entry_filters_and_inclusive_52_week_boundary():
+def test_evaluate_etf_filters():
     cfg = FiltersConfig()
-    row = pd.Series({
-        "Close": 120.0,
-        "weekly_close": 120.0,
-        "sma_30w": 110.0,
-        "sma_30w_4w_ago": 105.0,
-        "high_52w": 150.0,
+
+    row_pass = pd.Series({
+        "Close": 105.0,
+        "sma_150": 100.0,
+        "sma_200": 95.0,
+        "sma_150_slope": True,
+        "dist_from_high": 0.05,
+        "R_6m": 0.12
     })
-    assert evaluate_etf_filters(row, cfg) == {
-        "weekly_close_above_sma30w": True,
-        "sma30w_rising": True,
-        "near_52w_high": True,
-        "qualified": True,
-    }
+    res_pass = evaluate_etf_filters(row_pass, cfg)
+    assert res_pass["qualified"] is True
+    assert res_pass["above_sma150"] is True
+    assert res_pass["sma150_rising"] is True
+    assert res_pass["above_sma200"] is True
+    assert res_pass["near_52w_high"] is True
+    assert res_pass["positive_6m_return"] is True
 
-    # Exactly 80% of the high passes; anything below does not.
-    row["weekly_close"] = 120.0
-    assert evaluate_etf_filters(row, cfg)["near_52w_high"] is True
-    row["weekly_close"] = 119.99
-    assert evaluate_etf_filters(row, cfg)["near_52w_high"] is False
+    # Fail on dist_from_high > 0.20
+    row_fail_high = row_pass.copy()
+    row_fail_high["dist_from_high"] = 0.25
+    res_fail = evaluate_etf_filters(row_fail_high, cfg)
+    assert res_fail["qualified"] is False
+    assert res_fail["near_52w_high"] is False
 
-    row.update({"weekly_close": 110.0, "sma_30w": 110.0, "high_52w": 120.0})
-    result = evaluate_etf_filters(row, cfg)
-    assert result["weekly_close_above_sma30w"] is False
-    assert result["qualified"] is False
-
-    row.update({"weekly_close": 115.0, "sma_30w": 110.0, "sma_30w_4w_ago": 110.0, "high_52w": 120.0})
-    result = evaluate_etf_filters(row, cfg)
-    assert result["sma30w_rising"] is False  # rising is strict
-    assert result["qualified"] is False
-
-
-def test_disabled_weekly_filters_do_not_block_candidate():
-    cfg = FiltersConfig()
-    cfg.weekly_close_above_sma30w.enabled = False
-    cfg.sma30w_rising.enabled = False
-    cfg.near_52w_high.enabled = False
-    result = evaluate_etf_filters(pd.Series({"Close": np.nan}), cfg)
-    assert result["qualified"] is True
+    # Fail on negative 6M return
+    row_fail_ret = row_pass.copy()
+    row_fail_ret["R_6m"] = -0.05
+    res_fail2 = evaluate_etf_filters(row_fail_ret, cfg)
+    assert res_fail2["qualified"] is False
+    assert res_fail2["positive_6m_return"] is False
 
 
-def test_regime_requires_two_consecutive_closes_above_sma():
-    dates = pd.date_range("2024-01-01", periods=6, freq="B")
-    close = pd.Series([10.0, 10.0, 10.0, 13.0, 9.0, 12.0], index=dates)
-    config = RegimeConfig(enabled=True, ma_days=3, confirm_closes=2)
-    benchmark = pd.DataFrame({"Close": close})
+def test_check_regime():
+    dates = pd.date_range("2023-01-01", periods=250, freq="B")
+    close = pd.Series(range(1, 251), index=dates, dtype=float)
+    bench_df = pd.DataFrame({"Close": close})
 
-    ok, current_close, current_sma = check_regime(dates[-1], benchmark, config)
-    assert ok is False  # previous close is below its own 3-session average
-    assert current_close == 12.0
-    assert np.isclose(current_sma, (13.0 + 9.0 + 12.0) / 3.0)
-
-    close.iloc[-2:] = [13.0, 15.0]
-    benchmark["Close"] = close
-    ok, _, _ = check_regime(dates[-1], benchmark, config)
+    regime_cfg = RegimeConfig(enabled=True, ma_days=200, applies_to=["equity_sectoral"])
+    ok, c, sma = check_regime(dates[-1], bench_df, regime_cfg)
     assert ok is True
+    assert c == 250.0
+    assert sma < 250.0
 
-    # A missing native-session close does not become a synthetic confirmation.
-    benchmark["valid_close"] = True
-    benchmark.loc[dates[-2], "valid_close"] = False
-    ok, _, _ = check_regime(dates[-1], benchmark, config)
-    assert ok is False
+    # Inverted close: downtrend
+    bench_downtrend = pd.DataFrame({"Close": pd.Series(range(250, 0, -1), index=dates, dtype=float)})
+    ok_down, _, _ = check_regime(dates[-1], bench_downtrend, regime_cfg)
+    assert ok_down is False
 
-
-def test_regime_mapping_respects_universe_row_and_exemptions():
-    cfg = RegimeConfig()
-    assert regime_benchmark_symbol("equity_sectoral", "banking", cfg) == "^CRSLDX"
-    assert regime_benchmark_symbol("intl_equity", "nasdaq", cfg) == "^NDX"
-    assert regime_benchmark_symbol("intl_equity", "hang_seng", cfg) == "^HSI"
-    assert regime_benchmark_symbol("commodity", "gold", cfg) is None
-    assert regime_benchmark_symbol("debt_cash", "cash", cfg) is None
-
-    row = pd.Series({
-        "ticker": "MON100.NS", "index": "NASDAQ100", "asset_class": "intl_equity",
-        "bucket": "us_technology", "regime_benchmark": "nasdaq100",
-    })
-    assert row_regime_symbol(row, cfg) == "^NDX"
-    row["regime_benchmark"] = "none"
-    assert row_regime_symbol(row, cfg) is None
-    assert is_entry_allowed_by_regime("commodity", False, cfg) is True
-    assert is_entry_allowed_by_regime("equity_broad", False, cfg) is False
+    # Blocked for equity_sectoral, allowed for commodity
+    assert is_entry_allowed_by_regime("equity_sectoral", ok_down, regime_cfg) is False
+    assert is_entry_allowed_by_regime("commodity", ok_down, regime_cfg) is True
