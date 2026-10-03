@@ -12,7 +12,8 @@ import duckdb
 import pandas as pd
 import yfinance as yf
 
-from .config import resolve_path
+from .config import RegimeConfig, resolve_path
+from .filters import resolve_regime_symbol
 
 logger = logging.getLogger("etf_momentum.data")
 
@@ -258,6 +259,35 @@ def download_ticker(
 
     cache_mgr.save_ticker(ticker, combined, status="ok")
     return combined
+
+
+def download_regime_benchmarks(
+    universe_df: pd.DataFrame,
+    regime_cfg: RegimeConfig,
+    start: str = "2015-01-01",
+    cache_mgr: Optional[CacheManager] = None,
+    existing_frames: Optional[Dict[str, pd.DataFrame]] = None
+) -> Dict[str, pd.DataFrame]:
+    """Load every index series required by the universe's instrument-level gates.
+
+    ``existing_frames`` lets scanner/backtest callers reuse the configured market
+    calendar benchmark (usually Nifty 500) instead of downloading it twice.
+    """
+    frames = dict(existing_frames or {})
+    if not regime_cfg.enabled:
+        return frames
+
+    symbols = {regime_cfg.index}
+    for _, row in universe_df.iterrows():
+        symbol = resolve_regime_symbol(row, regime_cfg)
+        if symbol is not None:
+            symbols.add(symbol)
+
+    for symbol in sorted(symbols):
+        if symbol not in frames:
+            frames[symbol] = download_ticker(symbol, start=start, cache_mgr=cache_mgr)
+
+    return frames
 
 
 def validate_series(

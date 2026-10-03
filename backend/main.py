@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from .backtest import BacktestEngine
 from .config import load_config, resolve_path
-from .data import CacheManager, align_universe, download_ticker
+from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker
 from .logs import delete_backtest_run, get_backtest_run, list_backtest_runs, save_backtest_run
 from .metrics import compute_full_metrics
 from .scanner import run_scanner
@@ -88,6 +88,7 @@ def api_scan() -> Dict[str, Any]:
         return {
             "date": str(res["date"].date()),
             "regime_ok": bool(res["regime_ok"]),
+            "regime_by_ticker": res.get("regime_by_ticker", {}),
             "total_universe": len(records),
             "ranked_count": ranked_count,
             "qualified_count": qualified_count,
@@ -183,8 +184,15 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
         etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
         aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+        regime_dfs = download_regime_benchmarks(
+            universe_df,
+            cfg.regime,
+            start=cfg.data.start_date,
+            cache_mgr=cache_mgr,
+            existing_frames={cfg.data.benchmark: bench_df},
+        )
 
-        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
         results = engine.run()
 
         bench_sub = bench_df.loc[results["equity_df"].index]["Close"]
@@ -280,8 +288,15 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
         etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
         aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+        regime_dfs = download_regime_benchmarks(
+            universe_df,
+            cfg.regime,
+            start=cfg.data.start_date,
+            cache_mgr=cache_mgr,
+            existing_frames={cfg.data.benchmark: bench_df},
+        )
 
-        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+        engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
         results = engine.run()
 
         bench_sub = bench_df.loc[results["equity_df"].index]["Close"]

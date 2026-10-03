@@ -19,7 +19,12 @@ def test_run_scanner(tmp_path):
     assert "regime_ok" in res
 
     ranked_df = res["ranked_df"]
-    assert len(ranked_df) == 34  # All 34 ETFs from our universe!
+    assert len(ranked_df) == 35  # 33 existing ETFs plus the two new international ETFs.
+    assert {"MASPTOP50.NS", "MAFANG.NS"}.issubset(set(ranked_df["ticker"]))
+    assert {"regime_symbol", "regime_ok", "regime_status"}.issubset(ranked_df.columns)
+    gold_row = ranked_df.loc[ranked_df["ticker"] == "GOLDBEES.NS"].iloc[0]
+    assert gold_row["regime_status"] == "EXEMPT"
+    assert bool(gold_row["regime_ok"]) is True
 
     # Check generated files
     csvs = list(tmp_path.glob("scan_*.csv"))

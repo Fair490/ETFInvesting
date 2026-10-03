@@ -37,7 +37,7 @@ ETFInvesting/
 │
 ├── config/
 │   ├── strategy_v1.yaml    # Strategy configuration (Pydantic validated)
-│   └── universe.csv        # 34 NSE ETFs with themes and asset classes
+│   └── universe.csv        # 35 NSE-listed ETFs with per-instrument regime indexes
 │
 ├── output/
 │   └── backtests/          # Dedicated directory storing JSON logs of all backtest runs
@@ -151,9 +151,11 @@ An ETF is qualified only if all enabled filters pass:
 4. `near_52w_high`: $(1 - \text{Close} / \text{High}_{52\text{w}}) \le 0.20$
 5. `positive_6m_return`: $R_{6\text{m}} > 0$
 
-### 5.4 Benchmark Regime Filter
-$$\text{Regime OK} = \text{Nifty 500 Close} > \text{SMA}_{200}(\text{Nifty 500})$$
-If false, new entries into `equity_sectoral` are blocked. Existing holdings are unaffected.
+### 5.4 Instrument-Specific Regime Gate
+- Every Indian equity ETF (sectoral and broader-market) requires the Nifty 500 close (`^CRSLDX`) to be **at or above** its 200-session SMA.
+- International ETFs use their own mapped indexes: MON100 → `^NDX`, HNGSNGBEES → `^HSI`, MASPTOP50 → S&P 500 Top 50 total-return index `^SP5T5T`, and MAFANG → `^NYFANG`.
+- Gold and silver ETFs are explicitly exempt. The scanner and historical backtest apply the same per-ticker regime status; an unavailable index or incomplete SMA blocks new entries rather than bypassing the gate.
+- US index closes are lagged to the latest close available at the NSE signal time, avoiding same-day look-ahead. Existing holdings are not automatically liquidated by a regime change.
 
 ### 5.5 Portfolio Rebalance & Stops
 - **Monthly Rebalance:** Top candidates selected up to `max_positions` (6) within `entry_rank_limit` (6) of qualified list.

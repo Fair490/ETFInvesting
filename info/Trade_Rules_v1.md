@@ -24,7 +24,7 @@ An ETF can receive a numeric rank only when it meets the universe/data eligibili
 4. All four lookback returns are available.
 5. When volatility adjustment is enabled, a valid positive 6-month volatility estimate must also exist for a finite score/rank.
 
-`LIQUIDBEES.NS` and entries marked with the `cash` theme are explicitly excluded from ranking. **LTGILTBEES.NS is not explicitly excluded by this rule**; it may rank and qualify if it meets the same data and filter checks. Asset-class-specific regime and concentration rules below still apply.
+`LIQUIDBEES.NS` and entries marked with the `cash` theme are explicitly excluded from ranking. The active universe contains **35 enabled ETFs**: Indian equities, four international equity ETFs, gold and silver ETFs, and LIQUIDBEES as the cash instrument. `LTGILTBEES.NS` is not part of the active universe. `MASPTOP50.NS` and `MAFANG.NS` are included as international ETFs.
 
 Rank eligibility and entry qualification are separate: passing the universe checks makes a fund rankable, but does not by itself make it eligible for a new purchase.
 
@@ -83,15 +83,26 @@ All five filters are enabled by default. A new-entry candidate must pass every e
 
 SMAs use daily closes. Comparisons to the 150- and 200-session averages and the 6-month return are strict `>` tests; the 52-week distance can equal its 20% limit.
 
-## 5. Benchmark regime gate
+## 5. Per-instrument benchmark regime gate
 
-The regime is **uptrend/OK** when:
+A new entry is regime-eligible only when the mapped index close is **greater than or equal to** its 200-session simple moving average:
 
 ```text
-Nifty 500 close (^CRSLDX) > its 200-session simple moving average
+index close >= SMA200(index)
 ```
 
-If the regime is below this level, **new entries in `equity_sectoral` are blocked**. The regime rule does not automatically liquidate existing positions, and other asset classes are not blocked by this gate. If the benchmark SMA is unavailable during the warm-up period, the engine treats the regime as OK rather than blocking entries.
+| Universe instruments | Regime index |
+| --- | --- |
+| All Indian equity ETFs, sectoral and broader-market | Nifty 500 (`^CRSLDX`) |
+| MON100 | Nasdaq 100 (`^NDX`) |
+| HNGSNGBEES | Hang Seng (`^HSI`) |
+| MASPTOP50 | S&P 500 Top 50 total-return index (`^SP5T5T`) |
+| MAFANG | NYSE FANG+ (`^NYFANG`) |
+| GOLDBEES, SILVERBEES, and LIQUIDBEES | Exempt (`regime_symbol = none`) |
+
+The configured universe records each ticker's `regime_symbol`. The scanner and backtester both evaluate that ticker-specific series; they do not reuse one Nifty 500 boolean for the entire universe. The last available index session on or before the signal cutoff is used to handle holidays and differing trading calendars. US index closes are cut off one calendar day earlier because those markets close after the NSE signal time; this avoids look-ahead in live scans and historical simulations. Hang Seng closes before the NSE market close and can use the same-date observation.
+
+If an index series is missing or has fewer than 200 valid closes for its SMA, the regime is **unconfirmed and new entries are blocked**. An index below its SMA also blocks new entries. Regime changes do not automatically liquidate existing holdings. Gold and silver remain exempt regardless of the Nifty 500 regime.
 
 ## 6. Entry selection and portfolio construction
 
@@ -197,7 +208,7 @@ The tester sends `skip_recent_days = 0`. Universe eligibility, qualification fil
 | Weights | 0.10 / 0.40 / 0.30 / 0.20 |
 | Volatility adjustment | On; 126-session annualized volatility |
 | Qualification filters | SMA150, rising SMA150, SMA200, within 20% of 52-week high, positive 6M return |
-| Regime | Benchmark above SMA200; applies to `equity_sectoral` entries |
+| Regime | Per-ticker mapped index close ≥ SMA200; Indian equities use `^CRSLDX`, international ETFs use their own index, gold/silver exempt |
 | Max positions / per-theme cap | 6 / 2 |
 | Rank exit | Enabled; exit above rank 6 or if unranked/ineligible |
 | Initial / trailing stop | 15% / 20% |

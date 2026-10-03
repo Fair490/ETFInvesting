@@ -79,7 +79,9 @@ class RegimeConfig(BaseModel):
     enabled: bool = True
     index: str = "^CRSLDX"
     ma_days: int = 200
-    applies_to: List[str] = Field(default_factory=lambda: ["equity_sectoral"])
+    applies_to: List[str] = Field(
+        default_factory=lambda: ["equity_sectoral", "equity_broad", "us_equity", "intl_equity"]
+    )
 
 
 class PortfolioConfig(BaseModel):

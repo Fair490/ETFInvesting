@@ -12,8 +12,8 @@ import numpy as np
 import pandas as pd
 
 from .config import StrategyConfig
-from .data import CacheManager, align_universe, download_ticker
-from .filters import check_regime, evaluate_etf_filters
+from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker
+from .filters import check_instrument_regime, evaluate_etf_filters, resolve_regime_symbol
 from .indicators import compute_all_indicators
 from .portfolio import (
     Position,
@@ -62,12 +62,17 @@ class BacktestEngine:
         config: StrategyConfig,
         universe_df: pd.DataFrame,
         aligned_dfs: Dict[str, pd.DataFrame],
-        benchmark_df: pd.DataFrame
+        benchmark_df: pd.DataFrame,
+        regime_dfs: Optional[Dict[str, pd.DataFrame]] = None
     ):
         self.cfg = config
         self.universe_df = universe_df
         self.aligned_dfs = aligned_dfs
         self.benchmark_df = benchmark_df
+        self.regime_dfs = dict(regime_dfs or {})
+        self.regime_dfs.setdefault(config.data.benchmark, benchmark_df)
+        if config.regime.index == config.data.benchmark:
+            self.regime_dfs.setdefault(config.regime.index, benchmark_df)
 
         # Precompute indicators for all tickers up to full history
         self.indicators: Dict[str, pd.DataFrame] = {}
@@ -82,6 +87,10 @@ class BacktestEngine:
             )
 
         self.universe_lookup = {r["ticker"]: r for _, r in self.universe_df.iterrows()}
+        self.regime_symbols = {
+            ticker: resolve_regime_symbol(row, self.cfg.regime)
+            for ticker, row in self.universe_lookup.items()
+        }
 
     def run(
         self,
@@ -370,7 +379,23 @@ class BacktestEngine:
                     else:
                         filter_results[tk] = {"qualified": False}
 
-                regime_ok, _, _ = check_regime(current_date, self.benchmark_df, cfg.regime)
+                regime_by_ticker: Dict[str, bool] = {}
+                regime_status_by_symbol: Dict[str, bool] = {}
+                for ticker, universe_row in self.universe_lookup.items():
+                    symbol = self.regime_symbols[ticker]
+                    if symbol is None:
+                        regime_by_ticker[ticker] = True
+                    elif symbol not in regime_status_by_symbol:
+                        status, _, _, _ = check_instrument_regime(
+                            current_date, universe_row, self.regime_dfs, cfg.regime
+                        )
+                        regime_status_by_symbol[symbol] = status
+                        regime_by_ticker[ticker] = status
+                    else:
+                        regime_by_ticker[ticker] = regime_status_by_symbol[symbol]
+
+                ranked_df["regime_symbol"] = ranked_df["ticker"].map(self.regime_symbols)
+                ranked_df["regime_ok"] = ranked_df["ticker"].map(regime_by_ticker).fillna(False).astype(bool)
 
                 # Active positions that are NOT already queued for stop sell
                 active_positions = {t: p for t, p in positions.items() if t not in stop_sell_tickers}
@@ -379,7 +404,7 @@ class BacktestEngine:
                     ranked_df=ranked_df,
                     filter_results=filter_results,
                     current_positions=active_positions,
-                    regime_ok=regime_ok,
+                    regime_ok=regime_by_ticker,
                     cfg=cfg
                 )
 
@@ -465,8 +490,15 @@ def main():
     bench_df = download_ticker(cfg.data.benchmark, start=cfg.data.start_date, cache_mgr=cache_mgr)
     etf_dfs = {t: download_ticker(t, start=cfg.data.start_date, cache_mgr=cache_mgr) for t in universe_df["ticker"]}
     aligned_dfs = align_universe(etf_dfs, bench_df, max_ffill=3)
+    regime_dfs = download_regime_benchmarks(
+        universe_df,
+        cfg.regime,
+        start=cfg.data.start_date,
+        cache_mgr=cache_mgr,
+        existing_frames={cfg.data.benchmark: bench_df},
+    )
 
-    engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df)
+    engine = BacktestEngine(cfg, universe_df, aligned_dfs, bench_df, regime_dfs=regime_dfs)
     results = engine.run(start_date=args.start, end_date=args.end)
 
     # Benchmark equity curve

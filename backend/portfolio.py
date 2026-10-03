@@ -4,7 +4,7 @@ Shared by both scanner and backtester (no duplicated logic).
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -172,9 +172,9 @@ def run_monthly_rebalance_selection(
     ranked_df: pd.DataFrame,
     filter_results: Dict[str, Dict[str, Any]],
     current_positions: Dict[str, Position],
-    regime_ok: bool,
+    regime_ok: Union[bool, Dict[str, bool]],
     cfg: StrategyConfig
-) -> Tuple[List[str], List[Dict[str, Any]], Dict[str, str]]:
+) -> Tuple[List[Dict[str, str]], List[Dict[str, Any]], Dict[str, str]]:
     """
     Shared selection logic for monthly rebalance:
     1. Identify rank exits among current positions.
@@ -255,10 +255,24 @@ def run_monthly_rebalance_selection(
             skip_reasons[t] = "no_open_slots"
             continue
 
-        # Check regime
-        if cfg.regime.enabled and not regime_ok and ac in regime_applies_to:
-            skip_reasons[t] = f"regime_blocked (benchmark < {cfg.regime.ma_days}d MA)"
-            continue
+        # Check the instrument's own benchmark status when the scanner/backtest
+        # supplies per-ticker results. Keep scalar support for legacy callers.
+        if cfg.regime.enabled:
+            if isinstance(regime_ok, dict):
+                instrument_regime_ok = regime_ok.get(t)
+                if instrument_regime_ok is None:
+                    instrument_regime_ok = ac not in regime_applies_to
+            else:
+                instrument_regime_ok = bool(regime_ok) or ac not in regime_applies_to
+
+            if not instrument_regime_ok:
+                symbol = cand.get("regime_symbol")
+                benchmark_label = f"{symbol} " if isinstance(symbol, str) and symbol else ""
+                skip_reasons[t] = (
+                    f"regime_blocked ({benchmark_label}below or unavailable vs "
+                    f"{cfg.regime.ma_days}d SMA)"
+                )
+                continue
 
         # Check theme concentration limit
         cur_th = theme_counts.get(th, 0)

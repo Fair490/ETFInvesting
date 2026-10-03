@@ -31,7 +31,7 @@ regime:
   enabled: true
   index: "^CRSLDX"
   ma_days: 200
-  applies_to: ["equity_sectoral"]
+  applies_to: ["equity_sectoral", "equity_broad", "us_equity", "intl_equity"]
 
 portfolio:
   max_positions: 6

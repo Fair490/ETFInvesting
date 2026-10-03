@@ -148,7 +148,7 @@ async function loadScannerData() {
     const elQual = document.getElementById('statQualified');
     const elReg = document.getElementById('regimeBadge');
 
-    if (elUniv) elUniv.textContent = `${data.total_universe || 34} ETFs`;
+    if (elUniv) elUniv.textContent = `${data.total_universe || 35} ETFs`;
     if (elRanked) elRanked.textContent = data.ranked_count ?? '—';
     if (elQual) elQual.textContent = data.qualified_count ?? '—';
 
@@ -156,7 +156,7 @@ async function loadScannerData() {
       if (data.regime_ok) {
         elReg.innerHTML = '<span class="text-emerald-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block mr-1"></span>OK (Uptrend)</span>';
       } else {
-        elReg.innerHTML = '<span class="text-rose-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400 inline-block mr-1"></span>BLOCKED (Downtrend)</span>';
+        elReg.innerHTML = '<span class="text-rose-400 font-bold flex items-center space-x-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-400 inline-block mr-1"></span>BLOCKED / UNCONFIRMED</span>';
       }
     }
 
@@ -168,7 +168,7 @@ async function loadScannerData() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="10" class="text-center py-8 text-rose-400">
+          <td colspan="11" class="text-center py-8 text-rose-400">
             Failed to fetch scan results: ${err.message}.<br>
             Please ensure Python backend is running on port 8000.
           </td>
@@ -257,71 +257,101 @@ function renderRankingsTable() {
   if (!tbody) return;
 
   const search = document.getElementById('searchInput')?.value.toLowerCase().trim() || '';
+  const indianEquityClasses = new Set(['equity_sectoral', 'equity_broad']);
+  const internationalClasses = new Set(['us_equity', 'intl_equity']);
 
   const filtered = allRankings.filter(row => {
-    // Search query match
-    if (search && !row.ticker.toLowerCase().includes(search) && !(row.theme && row.theme.toLowerCase().includes(search))) {
-      return false;
-    }
+    const ticker = String(row.ticker || '').toLowerCase();
+    const theme = String(row.theme || '').toLowerCase();
+    const name = String(row.name || '').toLowerCase();
+    if (search && !ticker.includes(search) && !theme.includes(search) && !name.includes(search)) return false;
 
-    // Filter tab
+    const assetClass = String(row.asset_class || '');
     if (currentFilter === 'qualified') return row.qualified && row.eligible;
     if (currentFilter === 'top6') return row.rank !== null && row.rank <= 6 && row.eligible;
     if (currentFilter === 'disqualified') return !row.qualified || !row.eligible;
+    if (currentFilter === 'equity') return indianEquityClasses.has(assetClass);
+    if (currentFilter === 'international') return internationalClasses.has(assetClass);
+    if (currentFilter === 'commodity') return assetClass === 'commodity';
+    if (currentFilter === 'debt') return assetClass === 'debt_cash';
     return true;
   });
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="text-center py-8 text-gray-500">No ETFs match the selected filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="text-center py-8 text-gray-500">No ETFs match the selected filter.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = filtered.map(row => {
     const isQual = Boolean(row.qualified && row.eligible);
-    const isTop6 = row.rank !== null && row.rank <= 6 && row.eligible;
+    const rank = finiteNumber(row.rank);
+    const isTop6 = rank !== null && rank <= 6 && row.eligible;
     const isCashParking = row.ticker === 'LIQUIDBEES.NS' || row.theme === 'cash';
+    const regimeSymbol = typeof row.regime_symbol === 'string' && row.regime_symbol.trim()
+      ? row.regime_symbol.trim()
+      : null;
+    const regimeOk = row.regime_ok === true;
 
     let rankBadge = `<span class="text-gray-500">—</span>`;
     if (isTop6) {
-      rankBadge = `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">#${row.rank}</span>`;
-    } else if (row.rank !== null) {
-      rankBadge = `<span class="text-gray-300 font-medium font-mono">#${row.rank}</span>`;
+      rankBadge = `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">#${rank}</span>`;
+    } else if (rank !== null) {
+      rankBadge = `<span class="text-gray-300 font-medium font-mono">#${rank}</span>`;
     } else if (isCashParking) {
       rankBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">CASH</span>`;
     }
 
-    const r1 = Number(row.R_1m || 0);
-    const r3 = Number(row.R_3m || 0);
-    const r6 = Number(row.R_6m || 0);
-    const r12 = Number(row.R_12m || 0);
+    const regimeStatus = String(row.regime_status || '').toUpperCase();
+    const resolvedRegimeStatus = regimeStatus || (regimeSymbol ? (regimeOk ? 'OK' : 'BLOCKED') : 'EXEMPT');
+    const regimeLabel = ['DISABLED', 'EXEMPT'].includes(resolvedRegimeStatus)
+      ? resolvedRegimeStatus
+      : `${resolvedRegimeStatus} ${regimeSymbol || ''}`.trim();
+    const regimeTone = ['DISABLED', 'EXEMPT'].includes(resolvedRegimeStatus)
+      ? 'text-gray-400 border-gray-700 bg-dark-900'
+      : resolvedRegimeStatus === 'OK'
+        ? 'text-emerald-300 border-emerald-500/20 bg-emerald-500/10'
+        : resolvedRegimeStatus === 'UNCONFIRMED'
+          ? 'text-amber-300 border-amber-500/20 bg-amber-500/10'
+          : 'text-rose-300 border-rose-500/20 bg-rose-500/10';
+    const filterCodes = [
+      row.above_sma150,
+      row.sma150_rising,
+      row.above_sma200,
+      row.near_52w_high,
+      row.positive_6m_return,
+    ].map(passed => passed ? 'Y' : 'N').join('');
+    const adtvCr = finiteNumber(row.adtv_63);
+    const entryStatus = isCashParking
+      ? { label: 'CASH PARK', tone: 'text-blue-300 bg-blue-500/10 border-blue-500/20' }
+      : !isQual
+        ? { label: 'NOT QUALIFIED', tone: 'text-gray-400 bg-dark-900 border-gray-700' }
+        : !regimeOk
+          ? { label: 'REGIME BLOCKED', tone: 'text-rose-400 bg-rose-500/10 border-rose-500/20' }
+          : { label: 'ENTRY READY', tone: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' };
+    const safeTicker = escapeHtml(row.ticker);
+    const safeTheme = escapeHtml(row.theme || 'general');
+    const safeAssetClass = escapeHtml(row.asset_class || '—');
 
     return `
-      <tr class="hover:bg-dark-700/50 transition cursor-pointer ${isTop6 ? 'bg-emerald-950/10' : ''}" onclick="window.openEtfChart('${row.ticker}')">
+      <tr class="hover:bg-dark-700/50 transition cursor-pointer ${isTop6 ? 'bg-emerald-950/10' : ''}" onclick="window.openEtfChart('${safeTicker}')">
         <td class="py-2.5 px-3 text-center">${rankBadge}</td>
-        <td class="py-2.5 px-3">
-          <div class="font-bold text-white flex items-center space-x-1.5">
-            <span>${row.ticker}</span>
-            <i data-lucide="external-link" class="w-3 h-3 text-gray-500 hover:text-emerald-400"></i>
-          </div>
-          <div class="text-[10px] text-gray-500">${row.asset_class || '—'}</div>
+        <td class="py-2.5 px-4">
+          <div class="font-bold text-white">${safeTicker}</div>
+          <div class="text-[10px] text-gray-500">${safeAssetClass} · ${safeTheme}</div>
         </td>
-        <td class="py-2.5 px-3">
-          <span class="px-2 py-0.5 rounded bg-dark-700 text-gray-300 text-[10px] font-medium border border-gray-700">${row.theme || 'general'}</span>
-        </td>
-        <td class="py-2.5 px-3 text-right font-mono ${r1 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_1m, 1)}</td>
-        <td class="py-2.5 px-3 text-right font-mono ${r3 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_3m, 1)}</td>
-        <td class="py-2.5 px-3 text-right font-mono ${r6 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_6m, 1)}</td>
-        <td class="py-2.5 px-3 text-right font-mono ${r12 >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_12m, 1)}</td>
+        <td class="py-2.5 px-3 text-right font-mono ${Number(row.R_1m || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_1m, 1)}</td>
+        <td class="py-2.5 px-3 text-right font-mono ${Number(row.R_3m || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_3m, 1)}</td>
+        <td class="py-2.5 px-3 text-right font-mono ${Number(row.R_6m || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_6m, 1)}</td>
+        <td class="py-2.5 px-3 text-right font-mono ${Number(row.R_12m || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtPct(row.R_12m, 1)}</td>
         <td class="py-2.5 px-3 text-right font-mono text-gray-300">${fmtPct(row.vol_6m, 1)}</td>
-        <td class="py-2.5 px-3 text-right font-bold font-mono ${Number(row.composite_score || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
-          ${fmtNum(row.composite_score, 2)}
+        <td class="py-2.5 px-3 text-right font-bold font-mono ${Number(row.score || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtNum(row.score, 2)}</td>
+        <td class="py-2.5 px-3 text-right font-mono text-gray-300">${adtvCr === null ? '—' : fmtNum(adtvCr / 1e7, 2)}</td>
+        <td class="py-2.5 px-3 text-center font-mono" title="Technical filters: above SMA150 / rising SMA150 / above ETF SMA200 / within 20% of 52-week high / positive 6-month return">
+          <span class="text-gray-300">${filterCodes}</span>
+          <div class="mt-1"><span class="px-1.5 py-0.5 rounded border text-[10px] ${regimeTone}">${escapeHtml(regimeLabel)}</span></div>
         </td>
         <td class="py-2.5 px-3 text-center">
-          ${isCashParking
-            ? '<span class="px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 text-[10px] font-bold border border-blue-500/20">CASH PARK</span>'
-            : isQual
-              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold border border-emerald-500/30">QUALIFIED</span>'
-              : '<span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 text-[10px] font-medium border border-rose-500/20">BLOCKED</span>'}
+          <span class="px-2 py-0.5 rounded border text-[10px] font-bold ${entryStatus.tone}">${entryStatus.label}</span>
         </td>
       </tr>
     `;

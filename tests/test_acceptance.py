@@ -163,6 +163,33 @@ def test_acceptance_4_concentration_limits():
     assert "theme_limit_reached" in skip_reasons["B3"]
 
 
+def test_per_instrument_regime_gate_blocks_only_failed_indexes_and_exempts_gold():
+    cfg = StrategyConfig()
+    cfg.portfolio.max_positions = 6
+    cfg.portfolio.entry_rank_limit = 6
+    ranked_df = pd.DataFrame([
+        {"ticker": "INDIA", "rank": 1, "asset_class": "equity_sectoral", "theme": "banks", "eligible": True, "regime_symbol": "^CRSLDX"},
+        {"ticker": "MON100", "rank": 2, "asset_class": "us_equity", "theme": "nasdaq", "eligible": True, "regime_symbol": "^NDX"},
+        {"ticker": "GOLD", "rank": 3, "asset_class": "commodity", "theme": "gold", "eligible": True, "regime_symbol": None},
+        {"ticker": "HANG", "rank": 4, "asset_class": "intl_equity", "theme": "hang_seng", "eligible": True, "regime_symbol": "^HSI"},
+    ])
+    filter_results = {ticker: {"qualified": True} for ticker in ranked_df["ticker"]}
+    regime_status = {"INDIA": False, "MON100": True, "GOLD": True, "HANG": False}
+
+    _, buy_candidates, skip_reasons = run_monthly_rebalance_selection(
+        ranked_df=ranked_df,
+        filter_results=filter_results,
+        current_positions={},
+        regime_ok=regime_status,
+        cfg=cfg,
+    )
+
+    assert [candidate["ticker"] for candidate in buy_candidates] == ["MON100", "GOLD"]
+    assert "^CRSLDX" in skip_reasons["INDIA"]
+    assert "^HSI" in skip_reasons["HANG"]
+    assert "regime_blocked" in skip_reasons["INDIA"]
+
+
 def test_acceptance_5_trailing_stops_never_move_down():
     """
     5. Trailing stops never move down.

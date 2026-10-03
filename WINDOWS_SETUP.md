@@ -132,7 +132,8 @@ npm run dev
 ## 7. Key Features & How to Use the UI
 
 ### Tab 1: Momentum Rankings (Scanner)
-- Displays latest rankings of the 34 NSE ETFs.
+- Displays latest rankings of the 35 NSE-listed ETFs.
+- Applies a per-instrument regime gate: Indian equity ETFs use Nifty 500 close ≥ SMA200; international ETFs use their mapped index (Nasdaq 100, Hang Seng, S&P 500 Top 50 TRI, or NYSE FANG+). Gold and silver are exempt.
 - **`LIQUIDBEES.NS` Exclusion:** Liquidbees is excluded from momentum rankings and is used strictly for parking idle or freed cash when there is no trade.
 - **Multi-Timeframe Chart Modal:** Click any ETF row to inspect price action with **Daily (1D)**, **Weekly (1W)**, **Monthly (1M)**, and **Yearly (1Y)** timeframes with SMA150, SMA200, and 52W High indicators intact.
 
@@ -171,8 +172,8 @@ You can also run all quantitative engines directly from the terminal without the
 .\.venv\Scripts\python.exe -m backend.scanner --config config/strategy_v1.yaml
 ```
 - Fetches latest market prices.
-- Computes momentum score and ranks all 34 ETFs.
-- Evaluates the 5 qualification filters and Nifty 500 regime.
+- Computes momentum score and ranks all 35 ETFs.
+- Evaluates the 5 qualification filters and per-instrument regime gates.
 - Displays colored terminal tables and saves output to `output/scan_YYYY-MM-DD.md` and `.csv`.
 
 ### B. Run Backtester Simulation

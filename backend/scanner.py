@@ -15,8 +15,14 @@ from rich.panel import Panel
 from rich.table import Table
 
 from .config import StrategyConfig, load_config, resolve_path
-from .data import CacheManager, align_universe, download_ticker, validate_series
-from .filters import check_regime, evaluate_etf_filters
+from .data import (
+    CacheManager,
+    align_universe,
+    download_regime_benchmarks,
+    download_ticker,
+    validate_series,
+)
+from .filters import check_instrument_regime, check_regime, evaluate_etf_filters
 from .indicators import compute_all_indicators
 from .portfolio import (
     Position,
@@ -113,6 +119,16 @@ def run_scanner(
         data_summaries.append(s_sum)
         etf_dfs[t] = df
 
+    # Fetch the individual indexes required by the regime gate. Reuse the Nifty
+    # 500 series already downloaded for the market calendar and summary status.
+    regime_dfs = download_regime_benchmarks(
+        universe_df=universe_df,
+        regime_cfg=cfg.regime,
+        start=cfg.data.start_date,
+        cache_mgr=cache_mgr,
+        existing_frames={bench_symbol: bench_df},
+    )
+
     # Print Data Quality Warnings
     if all_warnings:
         console.print("\n[bold yellow]Data Quality Warnings:[/bold yellow]")
@@ -141,14 +157,45 @@ def run_scanner(
         raise ValueError("No valid benchmark dates found.")
     latest_date = common_dates[-1]
 
-    # Check regime
-    regime_ok, bench_c, bench_sma = check_regime(latest_date, bench_df, cfg.regime)
+    # Evaluate the summary Nifty 500 regime and each instrument's own gate.
+    regime_ok, bench_c, bench_sma = check_regime(
+        latest_date,
+        regime_dfs.get(cfg.regime.index),
+        cfg.regime,
+    )
+    regime_by_ticker: Dict[str, bool] = {}
+    regime_symbol_by_ticker: Dict[str, Optional[str]] = {}
+    regime_status_by_ticker: Dict[str, str] = {}
+    regime_close_by_ticker: Dict[str, float] = {}
+    regime_sma_by_ticker: Dict[str, float] = {}
+    for _, universe_row in universe_df.iterrows():
+        ticker = universe_row["ticker"]
+        ticker_ok, symbol, close, sma = check_instrument_regime(
+            latest_date, universe_row, regime_dfs, cfg.regime
+        )
+        regime_by_ticker[ticker] = ticker_ok
+        regime_symbol_by_ticker[ticker] = symbol
+        if not cfg.regime.enabled:
+            regime_status_by_ticker[ticker] = "DISABLED"
+        elif symbol is None:
+            regime_status_by_ticker[ticker] = "EXEMPT"
+        elif ticker_ok:
+            regime_status_by_ticker[ticker] = "OK"
+        elif np.isfinite(sma):
+            regime_status_by_ticker[ticker] = "BLOCKED"
+        else:
+            regime_status_by_ticker[ticker] = "UNCONFIRMED"
+        regime_close_by_ticker[ticker] = close if symbol is not None else np.nan
+        regime_sma_by_ticker[ticker] = sma if symbol is not None else np.nan
 
-    # Regime Output
-    reg_status_str = "[bold green]OK (Uptrend)[/bold green]" if regime_ok else "[bold red]BLOCKED (Downtrend)[/bold red]"
-    console.print(f"\n[bold]Regime Status ({latest_date.strftime('%Y-%m-%d')}):[/bold] Benchmark Close: [cyan]{bench_c:,.2f}[/cyan] vs {cfg.regime.ma_days}d SMA: [cyan]{bench_sma:,.2f}[/cyan] -> Status: {reg_status_str}")
-    if not regime_ok:
-        console.print(f"  [red]New entries BLOCKED for asset classes:[/red] {', '.join(cfg.regime.applies_to)}")
+    # The summary card reports the Indian broad-market regime. International
+    # ETFs are independently checked against their own index in the table.
+    reg_status_str = "[bold green]OK (Uptrend)[/bold green]" if regime_ok else "[bold red]BLOCKED / UNCONFIRMED[/bold red]"
+    console.print(
+        f"\n[bold]Nifty 500 Regime ({latest_date.strftime('%Y-%m-%d')}):[/bold] "
+        f"Close: [cyan]{bench_c:,.2f}[/cyan] vs {cfg.regime.ma_days}d SMA: "
+        f"[cyan]{bench_sma:,.2f}[/cyan] -> Status: {reg_status_str}"
+    )
 
     # Evaluate filters & Rank universe
     filter_results: Dict[str, Dict[str, Any]] = {}
@@ -174,6 +221,12 @@ def run_scanner(
     for f_name in ["above_sma150", "sma150_rising", "above_sma200", "near_52w_high", "positive_6m_return", "qualified"]:
         ranked_df[f_name] = ranked_df["ticker"].apply(lambda tk: filter_results.get(tk, {}).get(f_name, False))
 
+    ranked_df["regime_symbol"] = ranked_df["ticker"].map(regime_symbol_by_ticker)
+    ranked_df["regime_ok"] = ranked_df["ticker"].map(regime_by_ticker).fillna(False).astype(bool)
+    ranked_df["regime_status"] = ranked_df["ticker"].map(regime_status_by_ticker)
+    ranked_df["regime_close"] = ranked_df["ticker"].map(regime_close_by_ticker)
+    ranked_df["regime_sma200"] = ranked_df["ticker"].map(regime_sma_by_ticker)
+
     # Output 1: Ranking Table
     table = Table(title=f"ETF Momentum Rankings ({latest_date.strftime('%Y-%m-%d')})", header_style="bold magenta")
     table.add_column("Rank", justify="center")
@@ -188,6 +241,7 @@ def run_scanner(
     table.add_column("Score", justify="right", style="bold cyan")
     table.add_column("ADTV (Cr)", justify="right")
     table.add_column("Filters (150/Rise/200/52w/6m+)", justify="center")
+    table.add_column("Regime Gate", justify="center")
     table.add_column("Qualified", justify="center")
 
     for _, row in ranked_df.iterrows():
@@ -207,11 +261,23 @@ def run_scanner(
             "Y" if row["near_52w_high"] else "N",
             "Y" if row["positive_6m_return"] else "N",
         ])
+        regime_symbol = row["regime_symbol"]
+        regime_status = row["regime_status"]
+        if regime_status == "DISABLED":
+            regime_str = "[dim]DISABLED[/dim]"
+        elif regime_status == "EXEMPT":
+            regime_str = "[dim]EXEMPT[/dim]"
+        elif regime_status == "OK":
+            regime_str = f"[bold green]OK[/bold green] ({regime_symbol})"
+        elif regime_status == "UNCONFIRMED":
+            regime_str = f"[bold yellow]UNCONFIRMED[/bold yellow] ({regime_symbol})"
+        else:
+            regime_str = f"[bold red]BLOCKED[/bold red] ({regime_symbol})"
         qual_str = "[bold green]YES[/bold green]" if row["qualified"] and row["eligible"] else "[dim]NO[/dim]"
 
         table.add_row(
             rk, row["ticker"], row["asset_class"], row["theme"],
-            r1, r3, r6, r12, vol, sc, adtv, f_codes, qual_str
+            r1, r3, r6, r12, vol, sc, adtv, f_codes, regime_str, qual_str
         )
 
     console.print(table)
@@ -248,7 +314,7 @@ def run_scanner(
         ranked_df=ranked_df,
         filter_results=filter_results,
         current_positions=holdings,
-        regime_ok=regime_ok,
+        regime_ok=regime_by_ticker,
         cfg=cfg
     )
 
@@ -304,13 +370,13 @@ def run_scanner(
     with open(md_file, "w", encoding="utf-8") as f:
         f.write(f"# ETF Momentum Scan: {date_str}\n\n")
         f.write(f"- **Strategy:** `{cfg.strategy.name}`\n")
-        f.write(f"- **Benchmark:** `{bench_symbol}` (Close: {bench_c:,.2f}, 200d SMA: {bench_sma:,.2f}) -> Regime: **{'OK' if regime_ok else 'BLOCKED'}**\n")
+        f.write(f"- **Nifty 500 regime:** `{cfg.regime.index}` (Close: {bench_c:,.2f}, 200d SMA: {bench_sma:,.2f}) -> **{'OK' if regime_ok else 'BLOCKED / UNCONFIRMED'}**\n")
         f.write(f"- **Ranked ETFs:** {len(ranked_df[ranked_df['rank'].notna()])} / {len(universe_df)}\n\n")
         f.write("## Rankings & Qualification\n\n")
         try:
-            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
+            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "regime_symbol", "regime_status", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_markdown(index=False))
         except Exception:
-            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_string(index=False))
+            f.write(ranked_df[["rank", "ticker", "asset_class", "theme", "regime_symbol", "regime_status", "R_1m", "R_3m", "R_6m", "R_12m", "vol_6m", "score", "adtv_63", "qualified"]].to_string(index=False))
         f.write("\n\n## Action Sheet\n\n")
         f.write(f"- **BUY Candidates:** {', '.join(buying_tickers) if buying_tickers else 'None'}\n")
         f.write(f"- **SELL Orders:** {', '.join([s['ticker'] for s in sell_orders]) if sell_orders else 'None'}\n")
@@ -321,7 +387,8 @@ def run_scanner(
         "ranked_df": ranked_df,
         "buy_candidates": buy_candidates,
         "sell_orders": sell_orders,
-        "regime_ok": regime_ok
+        "regime_ok": regime_ok,
+        "regime_by_ticker": regime_by_ticker,
     }
 
 
