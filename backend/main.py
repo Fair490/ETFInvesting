@@ -6,7 +6,7 @@ Entrypoint for uvicorn:
 
 import argparse
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 import numpy as np
 import pandas as pd
@@ -14,7 +14,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from .backtest import BacktestEngine
 from .config import load_config, resolve_path
@@ -51,7 +51,17 @@ class CustomBacktestPayload(BaseModel):
     initial_stop_pct: float = 0.15
     trailing_stop_pct: float = 0.20
     exit_rank: int = 6
+    weight_cap_enabled: bool = False
+    weight_cap_max_weight_pct: float = Field(default=25.0, gt=0.0, le=100.0)
+    weight_cap_trim_to_pct: float = Field(default=16.0, gt=0.0, lt=100.0)
+    weight_cap_check_frequency: Literal["daily"] = "daily"
     start_date: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_weight_cap(self) -> "CustomBacktestPayload":
+        if self.weight_cap_trim_to_pct >= self.weight_cap_max_weight_pct:
+            raise ValueError("weight_cap_trim_to_pct must be below weight_cap_max_weight_pct")
+        return self
 
 
 @app.get("/favicon.ico")
@@ -202,7 +212,8 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
             equity_df=results["equity_df"],
             trades_df=results["trades_df"],
             benchmark_equity=bench_equity,
-            starting_capital=cfg.backtest.initial_capital
+            starting_capital=cfg.backtest.initial_capital,
+            positions_df=results["positions_df"],
         )
 
         eq_records = results["equity_df"].reset_index()
@@ -213,6 +224,8 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
         trades_recs = results["trades_df"].copy()
         if not trades_recs.empty:
             trades_recs["entry_date"] = trades_recs["entry_date"].dt.strftime("%Y-%m-%d")
+            if "signal_date" in trades_recs.columns:
+                trades_recs["signal_date"] = trades_recs["signal_date"].dt.strftime("%Y-%m-%d")
             trades_recs["exit_date"] = trades_recs["exit_date"].dt.strftime("%Y-%m-%d")
             trades_recs = trades_recs.replace({np.nan: None})
 
@@ -238,6 +251,12 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
                     "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
                     "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
                     "exit_rank": cfg.exits.rank_exit.exit_rank,
+                    "weight_cap": {
+                        "enabled": cfg.weight_cap.enabled,
+                        "max_weight_pct": cfg.weight_cap.max_weight_pct,
+                        "trim_to_pct": cfg.weight_cap.trim_to_pct,
+                        "check_frequency": cfg.weight_cap.check_frequency,
+                    },
                     "start_date": cfg.backtest.start
                 },
                 metrics=clean_metrics,
@@ -264,7 +283,7 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
 def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
     """Runs a backtest simulation with custom user-defined weightages and exit parameters, saving to logs."""
     try:
-        from .config import RankingWeights
+        from .config import RankingWeights, WeightCapConfig
         cfg = load_config("config/strategy_v1.yaml")
         cfg.ranking.weights = RankingWeights(
             m1=float(payload.w1),
@@ -274,6 +293,12 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         )
         cfg.ranking.skip_recent_days = int(payload.skip_recent_days)
         cfg.ranking.volatility_adjust = bool(payload.volatility_adjust)
+        cfg.weight_cap = WeightCapConfig(
+            enabled=bool(payload.weight_cap_enabled),
+            max_weight_pct=float(payload.weight_cap_max_weight_pct),
+            trim_to_pct=float(payload.weight_cap_trim_to_pct),
+            check_frequency=payload.weight_cap_check_frequency,
+        )
         cfg.exits.initial_stop.mode = "percent"
         cfg.exits.initial_stop.percent = float(payload.initial_stop_pct)
         cfg.exits.trailing_stop.mode = "percent"
@@ -306,7 +331,8 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
             equity_df=results["equity_df"],
             trades_df=results["trades_df"],
             benchmark_equity=bench_equity,
-            starting_capital=cfg.backtest.initial_capital
+            starting_capital=cfg.backtest.initial_capital,
+            positions_df=results["positions_df"],
         )
 
         eq_records = results["equity_df"].reset_index()
@@ -317,6 +343,8 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         trades_recs = results["trades_df"].copy()
         if not trades_recs.empty:
             trades_recs["entry_date"] = trades_recs["entry_date"].dt.strftime("%Y-%m-%d")
+            if "signal_date" in trades_recs.columns:
+                trades_recs["signal_date"] = trades_recs["signal_date"].dt.strftime("%Y-%m-%d")
             trades_recs["exit_date"] = trades_recs["exit_date"].dt.strftime("%Y-%m-%d")
             trades_recs = trades_recs.replace({np.nan: None})
 
@@ -335,6 +363,12 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
                 "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
                 "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
                 "exit_rank": cfg.exits.rank_exit.exit_rank,
+                "weight_cap": {
+                    "enabled": cfg.weight_cap.enabled,
+                    "max_weight_pct": cfg.weight_cap.max_weight_pct,
+                    "trim_to_pct": cfg.weight_cap.trim_to_pct,
+                    "check_frequency": cfg.weight_cap.check_frequency,
+                },
                 "start_date": cfg.backtest.start
             },
             metrics=clean_metrics,

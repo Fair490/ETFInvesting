@@ -51,7 +51,7 @@ def test_evaluate_etf_filters():
 def test_check_regime_uses_inclusive_comparison_and_latest_available_session():
     dates = pd.date_range("2023-01-01", periods=250, freq="B")
     bench_df = pd.DataFrame({"Close": 100.0}, index=dates)
-    regime_cfg = RegimeConfig(enabled=True, ma_days=200, applies_to=["equity_sectoral"])
+    regime_cfg = RegimeConfig(enabled=True, ma_days=200, applies_to=["equity_sectoral", "equity_broad"])
 
     # Equality passes because the required comparison is close >= SMA200.
     ok, close, sma = check_regime(dates[-1], bench_df, regime_cfg)
@@ -68,8 +68,10 @@ def test_check_regime_uses_inclusive_comparison_and_latest_available_session():
     ok_down, _, _ = check_regime(dates[-1], pd.DataFrame({"Close": downtrend}), regime_cfg)
     assert ok_down is False
 
-    # Blocked for equity_sectoral, allowed for commodity.
+    # The same Nifty 500 gate blocks both sectoral and broader Indian equities;
+    # commodity holdings remain outside the regime gate.
     assert is_entry_allowed_by_regime("equity_sectoral", ok_down, regime_cfg) is False
+    assert is_entry_allowed_by_regime("equity_broad", ok_down, regime_cfg) is False
     assert is_entry_allowed_by_regime("commodity", ok_down, regime_cfg) is True
 
 
@@ -111,6 +113,14 @@ def test_universe_regime_symbol_mappings_and_exemptions():
 
     indian_equities = universe[universe["asset_class"].str.startswith("equity_")]
     assert all(resolve_regime_symbol(row, regime_cfg) == "^CRSLDX" for _, row in indian_equities.iterrows())
+
+    # Future broader-market rows without an explicit override must also use Nifty 500.
+    broad_market_row = pd.Series({
+        "ticker": "NIFTYBEES.NS",
+        "asset_class": "equity_broad",
+        "theme": "largecap",
+    })
+    assert resolve_regime_symbol(broad_market_row, regime_cfg) == "^CRSLDX"
 
 
 def test_international_regime_uses_index_available_at_indian_signal_time():

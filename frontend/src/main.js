@@ -405,7 +405,9 @@ async function loadBacktest(force = false) {
     const m = data.metrics || {};
     const tm = m.trade_metrics || {};
 
-    const nTrades = tm.total_trades ?? tm.n_trades ?? 0;
+    const roundTrips = tm.round_trip_trades ?? tm.total_trades ?? tm.n_trades ?? 0;
+    const exitEvents = tm.exit_event_count ?? tm.total_trades ?? tm.n_trades ?? 0;
+    const trimCount = tm.weight_trim_count ?? 0;
     const pf = tm.profit_factor ?? tm.payoff_ratio ?? null;
 
     if (cardsContainer) {
@@ -426,9 +428,9 @@ async function loadBacktest(force = false) {
           <div class="text-[10px] text-gray-500 mt-1">Calmar: ${fmtNum(m.calmar, 2)} • Sortino: ${fmtNum(m.sortino, 2)}</div>
         </div>
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-4 shadow">
-          <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate / Trades</div>
+          <div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate / Round Trips</div>
           <div class="text-xl font-bold text-cyan-400 mt-0.5">${fmtPct(tm.hit_rate ?? tm.win_rate, 1)}</div>
-          <div class="text-[10px] text-gray-500 mt-1">${nTrades} Trades • PF: ${fmtNum(pf, 2)}</div>
+          <div class="text-[10px] text-gray-500 mt-1">${roundTrips} round trips • ${exitEvents} exit events • ${trimCount} trims • PF: ${fmtNum(pf, 2)}</div>
         </div>
       `;
     }
@@ -559,10 +561,10 @@ function getChronologicalTrades(trades) {
   return (Array.isArray(trades) ? trades : [])
     .map((trade, sourceIndex) => ({ trade: trade || {}, sourceIndex }))
     .sort((a, b) => {
-      const byEntry = String(a.trade.entry_date || '').localeCompare(String(b.trade.entry_date || ''));
-      if (byEntry !== 0) return byEntry;
       const byExit = String(a.trade.exit_date || '').localeCompare(String(b.trade.exit_date || ''));
       if (byExit !== 0) return byExit;
+      const byEntry = String(a.trade.entry_date || '').localeCompare(String(b.trade.entry_date || ''));
+      if (byEntry !== 0) return byEntry;
       const byTicker = String(a.trade.ticker || '').localeCompare(String(b.trade.ticker || ''));
       return byTicker || a.sourceIndex - b.sourceIndex;
     })
@@ -608,10 +610,10 @@ function renderTradeSummary(prefix, entries) {
     : (avgLoss === 0 ? (avgWin > 0 ? Infinity : null) : avgWin / Math.abs(avgLoss));
 
   const metrics = [
-    ['Total Trades', String(entries.length), 'text-white'],
-    ['Win Rate', winRate === null ? '—' : fmtPct(winRate, 1), 'text-emerald-400'],
-    ['Avg Win', fmtSignedPct(avgWin), 'text-emerald-400'],
-    ['Avg Loss', fmtSignedPct(avgLoss), 'text-rose-400'],
+    ['Exit Event Rows', String(entries.length), 'text-white'],
+    ['Event Win Rate', winRate === null ? '—' : fmtPct(winRate, 1), 'text-emerald-400'],
+    ['Avg Event Gain', fmtSignedPct(avgWin), 'text-emerald-400'],
+    ['Avg Event Loss', fmtSignedPct(avgLoss), 'text-rose-400'],
     ['Avg R:R', avgR === null ? '—' : `${avgR > 0 ? '+' : ''}${avgR.toFixed(2)}R`, avgR === null ? 'text-gray-500' : (avgR >= 0 ? 'text-cyan-400' : 'text-rose-400')],
     ['Payoff Ratio', payoffRatio === Infinity ? '∞' : fmtNum(payoffRatio, 2), 'text-amber-400'],
   ];
@@ -631,6 +633,7 @@ function renderExitReasonBadge(reason) {
     hard_stop: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
     trailing_stop: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
     weekly_trend_break: 'bg-blue-500/10 text-blue-300 border-blue-500/30',
+    weight_trim: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30',
   };
   const tone = styles[category] || 'bg-gray-700/50 text-gray-300 border-gray-600';
   const rawLabel = ['rank_exit', 'hard_stop', 'trailing_stop', 'weekly_trend_break'].includes(category)
@@ -655,17 +658,17 @@ function renderTradeLog(prefix) {
   });
 
   if (count) {
-    count.textContent = `Showing ${visibleEntries.length} of ${allEntries.length} closed trade${allEntries.length === 1 ? '' : 's'}`;
+    count.textContent = `Showing ${visibleEntries.length} of ${allEntries.length} exit event row${allEntries.length === 1 ? '' : 's'} (includes partial trims)`;
   }
   renderTradeSummary(prefix, visibleEntries);
   if (!tbody) return;
 
   if (allEntries.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-gray-500">No closed trades are available for this run.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="14" class="text-center py-8 text-gray-500">No exit events are available for this run.</td></tr>';
     return;
   }
   if (visibleEntries.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="11" class="text-center py-8 text-gray-500">No trades match the selected filter or search.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="14" class="text-center py-8 text-gray-500">No exit events match the selected filter or search.</td></tr>';
     return;
   }
 
@@ -687,10 +690,13 @@ function renderTradeLog(prefix) {
           <div class="font-bold text-white">${escapeHtml(trade.ticker || '—')}</div>
           <span class="inline-flex mt-1 px-1.5 py-0.5 rounded bg-dark-700 text-[10px] text-gray-400 border border-gray-700">${escapeHtml(theme)}</span>
         </td>
+        <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.signal_date || '—')}</td>
         <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.entry_date || '—')}</td>
         <td class="py-3 px-3 text-right text-gray-200 whitespace-nowrap">${fmtPrice(trade.entry_price)}</td>
         <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.exit_date || '—')}</td>
         <td class="py-3 px-3 text-right text-gray-200 whitespace-nowrap">${fmtPrice(trade.exit_price)}</td>
+        <td class="py-3 px-3 text-right text-gray-300">${fmtNum(trade.units, 2)}</td>
+        <td class="py-3 px-3 text-right text-gray-300 whitespace-nowrap">${fmtPrice(trade.brokerage)}</td>
         <td class="py-3 px-3 text-right text-gray-300">${days === null ? '—' : `${days}d`}</td>
         <td class="py-3 px-3 text-right font-bold ${resultTone}">${signedResult}</td>
         <td class="py-3 px-3 text-right text-amber-300 whitespace-nowrap">${fmtPrice(trade.initial_stop)}</td>
@@ -714,8 +720,9 @@ function csvCell(value) {
 function exportTradeLogs(prefix) {
   const entries = getFilteredTradeEntries(prefix);
   const rows = [[
-    '#', 'ETF Ticker', 'Theme', 'Entry Date', 'Entry Fill Price', 'Exit Date', 'Exit Fill Price',
-    'Days into Trade', 'Profit / Loss % (Net)', 'Initial Stop Price', 'Realized R-Multiple', 'Exit Trigger Reason'
+    '#', 'ETF Ticker', 'Theme', 'Signal Close Date', 'Entry Date', 'Entry Fill Price', 'Exit Date', 'Exit Fill Price',
+    'Units Sold', 'Exit Brokerage', 'Entry Brokerage Allocated', 'Days into Trade', 'Profit / Loss % (Net)',
+    'Partial Exit', 'Initial Stop Price', 'Realized R-Multiple', 'Exit Trigger Reason'
   ]];
 
   entries.forEach(({ trade, chronologicalIndex }) => {
@@ -725,12 +732,17 @@ function exportTradeLogs(prefix) {
       chronologicalIndex,
       trade.ticker || '',
       trade.theme || '',
+      trade.signal_date || '',
       trade.entry_date || '',
       finiteNumber(trade.entry_price)?.toFixed(2) ?? '',
       trade.exit_date || '',
       finiteNumber(trade.exit_price)?.toFixed(2) ?? '',
+      finiteNumber(trade.units) ?? '',
+      finiteNumber(trade.brokerage)?.toFixed(4) ?? '',
+      finiteNumber(trade.entry_brokerage_allocated)?.toFixed(4) ?? '',
       finiteNumber(trade.holding_days) ?? '',
       result === null ? '' : (result * 100).toFixed(4),
+      trade.partial_exit ? 'yes' : 'no',
       finiteNumber(trade.initial_stop)?.toFixed(2) ?? '',
       rMultiple === null ? '' : rMultiple.toFixed(4),
       getExitReasonCategory(trade.exit_reason),
@@ -786,6 +798,27 @@ function updateWeightSlidersUI() {
   }
 }
 
+function updateWeightCapUI() {
+  const enabled = Boolean(document.getElementById('checkWeightCap')?.checked);
+  const triggerSlider = document.getElementById('sliderMaxWeightPct');
+  const targetSlider = document.getElementById('sliderTrimToPct');
+  if (!triggerSlider || !targetSlider) return;
+
+  const trigger = parseInt(triggerSlider.value || 25, 10);
+  const targetMax = Math.max(1, trigger - 1);
+  targetSlider.max = String(targetMax);
+  if (parseInt(targetSlider.value || 16, 10) > targetMax) {
+    targetSlider.value = String(targetMax);
+  }
+  const target = parseInt(targetSlider.value || 16, 10);
+  document.getElementById('labelMaxWeightPct').textContent = `${trigger}%`;
+  document.getElementById('labelTrimToPct').textContent = `${target}%`;
+  triggerSlider.disabled = !enabled;
+  targetSlider.disabled = !enabled;
+  triggerSlider.classList.toggle('opacity-40', !enabled);
+  targetSlider.classList.toggle('opacity-40', !enabled);
+}
+
 function autoNormalizeWeights() {
   let w1 = parseFloat(document.getElementById('sliderW1')?.value || 10);
   let w3 = parseFloat(document.getElementById('sliderW3')?.value || 40);
@@ -836,7 +869,9 @@ function renderCustomSimulationResults(data, source = 'run') {
   const metrics = result.metrics || {};
   const tradeMetrics = metrics.trade_metrics || {};
   const trades = Array.isArray(result.trades) ? result.trades : [];
-  const totalTrades = tradeMetrics.total_trades ?? tradeMetrics.n_trades ?? trades.length;
+  const roundTrips = tradeMetrics.round_trip_trades ?? tradeMetrics.total_trades ?? tradeMetrics.n_trades ?? trades.length;
+  const exitEvents = tradeMetrics.exit_event_count ?? tradeMetrics.total_trades ?? tradeMetrics.n_trades ?? trades.length;
+  const trimCount = tradeMetrics.weight_trim_count ?? trades.filter(trade => trade?.exit_reason === 'weight_trim').length;
   const metricCards = document.getElementById('customMetricCards');
   const status = document.getElementById('customResultStatus');
   const savedName = document.getElementById('customSavedName');
@@ -860,9 +895,9 @@ function renderCustomSimulationResults(data, source = 'run') {
     ['Max DD', fmtPct(metrics.max_drawdown, 2), 'text-rose-400', `Avg DD ${fmtPct(metrics.avg_drawdown, 2)}`],
     ['Sharpe', fmtNum(metrics.sharpe, 2), 'text-white', 'Annualized risk-adjusted return'],
     ['Calmar', fmtNum(metrics.calmar, 2), 'text-cyan-400', 'CAGR / maximum drawdown'],
-    ['Win Rate', fmtPct(tradeMetrics.hit_rate ?? tradeMetrics.win_rate, 1), 'text-emerald-400', 'Closed-trade hit rate'],
-    ['Profit Factor', fmtNum(tradeMetrics.profit_factor, 2), 'text-amber-400', 'Gross wins / gross losses'],
-    ['Total Trades', String(totalTrades), 'text-white', 'All closed trades'],
+    ['Win Rate', fmtPct(tradeMetrics.hit_rate ?? tradeMetrics.win_rate, 1), 'text-emerald-400', 'Completed round-trip hit rate'],
+    ['Profit Factor', fmtNum(tradeMetrics.profit_factor, 2), 'text-amber-400', 'Round-trip gross wins / losses'],
+    ['Round Trips', String(roundTrips), 'text-white', `${exitEvents} exit event rows • ${trimCount} weight trims`],
   ];
 
   if (metricCards) {
@@ -950,6 +985,9 @@ async function runCustomBacktest() {
   const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10) / 100.0;
   const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
   const volAdj = Boolean(document.getElementById('checkVolAdj')?.checked);
+  const weightCapEnabled = Boolean(document.getElementById('checkWeightCap')?.checked);
+  const weightCapMax = parseInt(document.getElementById('sliderMaxWeightPct')?.value || 25, 10);
+  const weightCapTarget = parseInt(document.getElementById('sliderTrimToPct')?.value || 16, 10);
   const stratName = document.getElementById('customName')?.value.trim() || `Custom (${w1}/${w3}/${w6}/${w12})`;
 
   const payload = {
@@ -962,6 +1000,10 @@ async function runCustomBacktest() {
     trailing_stop_pct: trailStop,
     exit_rank: exitRank,
     volatility_adjust: volAdj,
+    weight_cap_enabled: weightCapEnabled,
+    weight_cap_max_weight_pct: weightCapMax,
+    weight_cap_trim_to_pct: weightCapTarget,
+    weight_cap_check_frequency: 'daily',
     skip_recent_days: 0
   };
 
@@ -1120,6 +1162,8 @@ function renderCompareLogsTable() {
       : '—';
 
     const stopsStr = `${p.initial_stop || '15%'} / ${p.trailing_stop || '20%'} (R≤${p.exit_rank || 6})`;
+    const exitEvents = tm.exit_event_count ?? r.trades_count ?? tm.total_trades ?? '—';
+    const roundTrips = tm.round_trip_trades ?? exitEvents;
     const color = PALETTE[idx % PALETTE.length];
 
     return `
@@ -1141,7 +1185,7 @@ function renderCompareLogsTable() {
         <td class="py-2.5 px-3 text-right font-bold text-white font-mono">${fmtNum(m.sharpe, 2)}</td>
         <td class="py-2.5 px-3 text-right text-cyan-400 font-mono">${fmtNum(m.calmar, 2)}</td>
         <td class="py-2.5 px-3 text-right text-emerald-400 font-mono">${fmtPct(tm.hit_rate ?? tm.win_rate, 1)}</td>
-        <td class="py-2.5 px-3 text-right text-gray-300 font-mono">${r.trades_count ?? tm.total_trades ?? '—'}</td>
+        <td class="py-2.5 px-3 text-right text-gray-300 font-mono"><span>${roundTrips} trips</span><span class="block text-[10px] text-gray-500">${exitEvents} events</span></td>
         <td class="py-2.5 px-3 text-center">
           <button class="btn-delete-log p-1 text-gray-500 hover:text-rose-400 transition" data-id="${r.run_id}" title="Delete run log">
             <i data-lucide="trash-2" class="w-4 h-4"></i>
@@ -1435,7 +1479,7 @@ async function loadSweeps(force = false) {
             <td class="py-2.5 px-3 text-right text-rose-400">${fmtPct(r.max_drawdown, 2)}</td>
             <td class="py-2.5 px-3 text-right font-bold text-white">${fmtNum(r.sharpe, 2)}</td>
             <td class="py-2.5 px-3 text-right text-cyan-400">${fmtNum(r.calmar, 2)}</td>
-            <td class="py-2.5 px-3 text-right text-gray-300">${r.n_trades ?? r.trades ?? '—'}</td>
+            <td class="py-2.5 px-3 text-right text-gray-300"><span>${r.round_trip_trades ?? r.n_trades ?? r.trades ?? '—'} trips</span><span class="block text-[10px] text-gray-500">${r.exit_event_count ?? r.n_trades ?? r.trades ?? '—'} events</span></td>
             <td class="py-2.5 px-3 text-right text-emerald-400">${fmtPct(r.hit_rate ?? r.win_rate, 1)}</td>
           </tr>
         `;
@@ -1689,6 +1733,11 @@ function initApp() {
   ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderTrailStop', 'sliderExitRank'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', updateWeightSlidersUI);
   });
+  ['sliderMaxWeightPct', 'sliderTrimToPct'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', updateWeightCapUI);
+  });
+  document.getElementById('checkWeightCap')?.addEventListener('change', updateWeightCapUI);
+  updateWeightCapUI();
 
   document.getElementById('btnAutoNormalize')?.addEventListener('click', (e) => {
     e.preventDefault();

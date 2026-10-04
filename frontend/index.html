@@ -251,8 +251,8 @@
       <section id="backtestTradeLog" class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg space-y-4">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h3 class="text-sm font-bold text-white uppercase tracking-wider">All Trade Logs (Entry &amp; Exit History)</h3>
-            <p class="text-[11px] text-gray-500 mt-1">Every closed baseline trade, in chronological order. R-multiple uses the original entry-to-initial-stop risk as 1R.</p>
+            <h3 class="text-sm font-bold text-white uppercase tracking-wider">Exit-Event Logs (Entry &amp; Exit History)</h3>
+            <p class="text-[11px] text-gray-500 mt-1">Each row is one exit event; weight trims appear as partial exits. Headline win rate and profit factor use completed round trips; the filtered summary below is event-level. R-multiple uses the original entry-to-initial-stop risk as 1R.</p>
           </div>
           <button id="backtestExportTradesCsv" type="button" class="px-3 py-2 bg-dark-700 hover:bg-dark-600 border border-gray-700 text-gray-200 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-2">
             <i data-lucide="download" class="w-3.5 h-3.5"></i>
@@ -261,8 +261,8 @@
         </div>
 
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div class="inline-flex flex-wrap gap-1 p-1 bg-dark-900 border border-gray-800 rounded-lg" role="group" aria-label="Filter baseline trades">
-            <button type="button" data-trade-filter="all" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="true">All Trades</button>
+          <div class="inline-flex flex-wrap gap-1 p-1 bg-dark-900 border border-gray-800 rounded-lg" role="group" aria-label="Filter baseline exit events">
+            <button type="button" data-trade-filter="all" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="true">All Events</button>
             <button type="button" data-trade-filter="wins" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="false">Wins</button>
             <button type="button" data-trade-filter="losses" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="false">Losses</button>
           </div>
@@ -273,21 +273,24 @@
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px]">
-          <h4 class="font-semibold text-gray-300 uppercase tracking-wider">Trade Performance Summary <span class="text-gray-500 normal-case">(current filter)</span></h4>
+          <h4 class="font-semibold text-gray-300 uppercase tracking-wider">Exit-Event Summary <span class="text-gray-500 normal-case">(current filter)</span></h4>
           <span id="backtestTradeCount" class="text-gray-500">Run the simulation to load trades.</span>
         </div>
         <div id="backtestTradeSummary" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2"></div>
 
         <div class="overflow-x-auto border border-gray-800 rounded-lg">
-          <table class="min-w-[1500px] w-full text-xs text-left">
+          <table class="min-w-[1800px] w-full text-xs text-left">
             <thead class="bg-dark-700/70 text-gray-400 uppercase font-semibold border-b border-gray-800 tracking-wide">
               <tr>
                 <th class="py-3 px-3 text-center">#</th>
                 <th class="py-3 px-3">ETF Ticker &amp; Theme</th>
+                <th class="py-3 px-3">Signal Close</th>
                 <th class="py-3 px-3">Entry Date</th>
                 <th class="py-3 px-3 text-right">Entry Fill Price</th>
                 <th class="py-3 px-3">Exit Date</th>
                 <th class="py-3 px-3 text-right">Exit Fill Price</th>
+                <th class="py-3 px-3 text-right">Units Sold</th>
+                <th class="py-3 px-3 text-right">Brokerage</th>
                 <th class="py-3 px-3 text-right">Days into Trade</th>
                 <th class="py-3 px-3 text-right">Profit / Loss %</th>
                 <th class="py-3 px-3 text-right">Initial Stop</th>
@@ -296,7 +299,7 @@
               </tr>
             </thead>
             <tbody id="backtestTradeTableBody" class="divide-y divide-gray-800 font-mono">
-              <tr><td colspan="11" class="text-center py-8 text-gray-500">Run the backtest simulation to view the complete closed-trade history.</td></tr>
+              <tr><td colspan="14" class="text-center py-8 text-gray-500">Run the backtest simulation to view the complete closed-trade history.</td></tr>
             </tbody>
           </table>
         </div>
@@ -352,7 +355,7 @@
           <div class="bg-dark-800 border border-gray-800 rounded-xl p-4"><div class="text-[11px] text-gray-400 uppercase font-semibold">Calmar</div><div class="text-xl font-bold text-gray-500 mt-1">—</div></div>
           <div class="bg-dark-800 border border-gray-800 rounded-xl p-4"><div class="text-[11px] text-gray-400 uppercase font-semibold">Win Rate</div><div class="text-xl font-bold text-gray-500 mt-1">—</div></div>
           <div class="bg-dark-800 border border-gray-800 rounded-xl p-4"><div class="text-[11px] text-gray-400 uppercase font-semibold">Profit Factor</div><div class="text-xl font-bold text-gray-500 mt-1">—</div></div>
-          <div class="bg-dark-800 border border-gray-800 rounded-xl p-4"><div class="text-[11px] text-gray-400 uppercase font-semibold">Total Trades</div><div class="text-xl font-bold text-gray-500 mt-1">—</div></div>
+          <div class="bg-dark-800 border border-gray-800 rounded-xl p-4"><div class="text-[11px] text-gray-400 uppercase font-semibold">Round Trips</div><div class="text-xl font-bold text-gray-500 mt-1">—</div></div>
         </div>
 
         <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg">
@@ -374,8 +377,8 @@
         <section id="customTradeLog" class="bg-dark-800 border border-gray-800 rounded-xl p-5 shadow-lg space-y-4">
           <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
-              <h3 class="text-sm font-bold text-white uppercase tracking-wider">All Trade Logs (Entry &amp; Exit History)</h3>
-              <p class="text-[11px] text-gray-500 mt-1">Every closed trade for the displayed custom run, in chronological order. R-multiple uses the original entry-to-initial-stop risk as 1R.</p>
+              <h3 class="text-sm font-bold text-white uppercase tracking-wider">Exit-Event Logs (Entry &amp; Exit History)</h3>
+              <p class="text-[11px] text-gray-500 mt-1">Each row is one exit event; weight trims appear as partial exits. Headline win rate and profit factor use completed round trips; the filtered summary below is event-level. R-multiple uses the original entry-to-initial-stop risk as 1R.</p>
             </div>
             <button id="customExportTradesCsv" type="button" class="px-3 py-2 bg-dark-700 hover:bg-dark-600 border border-gray-700 text-gray-200 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-2">
               <i data-lucide="download" class="w-3.5 h-3.5"></i>
@@ -384,8 +387,8 @@
           </div>
 
           <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div class="inline-flex flex-wrap gap-1 p-1 bg-dark-900 border border-gray-800 rounded-lg" role="group" aria-label="Filter custom strategy trades">
-              <button type="button" data-trade-filter="all" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="true">All Trades</button>
+            <div class="inline-flex flex-wrap gap-1 p-1 bg-dark-900 border border-gray-800 rounded-lg" role="group" aria-label="Filter custom strategy exit events">
+              <button type="button" data-trade-filter="all" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="true">All Events</button>
               <button type="button" data-trade-filter="wins" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="false">Wins</button>
               <button type="button" data-trade-filter="losses" class="trade-filter-btn px-3 py-1.5 rounded-md text-xs font-semibold transition" aria-pressed="false">Losses</button>
             </div>
@@ -396,21 +399,24 @@
           </div>
 
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px]">
-            <h4 class="font-semibold text-gray-300 uppercase tracking-wider">Trade Performance Summary <span class="text-gray-500 normal-case">(current filter)</span></h4>
+            <h4 class="font-semibold text-gray-300 uppercase tracking-wider">Exit-Event Summary <span class="text-gray-500 normal-case">(current filter)</span></h4>
             <span id="customTradeCount" class="text-gray-500">Run a custom simulation to load trades.</span>
           </div>
           <div id="customTradeSummary" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2"></div>
 
           <div class="overflow-x-auto border border-gray-800 rounded-lg">
-            <table class="min-w-[1500px] w-full text-xs text-left">
+            <table class="min-w-[1800px] w-full text-xs text-left">
               <thead class="bg-dark-700/70 text-gray-400 uppercase font-semibold border-b border-gray-800 tracking-wide">
                 <tr>
                   <th class="py-3 px-3 text-center">#</th>
                   <th class="py-3 px-3">ETF Ticker &amp; Theme</th>
+                  <th class="py-3 px-3">Signal Close</th>
                   <th class="py-3 px-3">Entry Date</th>
                   <th class="py-3 px-3 text-right">Entry Fill Price</th>
                   <th class="py-3 px-3">Exit Date</th>
                   <th class="py-3 px-3 text-right">Exit Fill Price</th>
+                  <th class="py-3 px-3 text-right">Units Sold</th>
+                  <th class="py-3 px-3 text-right">Brokerage</th>
                   <th class="py-3 px-3 text-right">Days into Trade</th>
                   <th class="py-3 px-3 text-right">Profit / Loss %</th>
                   <th class="py-3 px-3 text-right">Initial Stop</th>
@@ -419,7 +425,7 @@
                 </tr>
               </thead>
               <tbody id="customTradeTableBody" class="divide-y divide-gray-800 font-mono">
-                <tr><td colspan="11" class="text-center py-8 text-gray-500">Run a custom simulation to view the complete closed-trade history.</td></tr>
+                <tr><td colspan="14" class="text-center py-8 text-gray-500">Run a custom simulation to view the complete closed-trade history.</td></tr>
               </tbody>
             </table>
           </div>
@@ -575,6 +581,40 @@
         </div>
       </div>
 
+      <div class="bg-dark-800 border border-gray-800 rounded-xl p-5 space-y-4 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-800 pb-2">
+          <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center space-x-1.5">
+            <i data-lucide="scale" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span>Optional Single-ETF Weight Cap</span>
+          </div>
+          <span class="text-[10px] text-gray-500">Off by default — existing strategy behavior is unchanged.</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-2">
+            <div class="flex items-center space-x-2">
+              <input type="checkbox" id="checkWeightCap" class="w-4 h-4 rounded text-cyan-500 focus:ring-cyan-400 accent-cyan-500">
+              <label for="checkWeightCap" class="text-xs font-semibold text-gray-200">Enable daily weight cap</label>
+            </div>
+            <span class="text-[10px] text-gray-500 block">Check marked position weight at each close; trim at next session open.</span>
+          </div>
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <label for="sliderMaxWeightPct" class="text-gray-400 font-medium">Trim trigger</label>
+              <span id="labelMaxWeightPct" class="font-bold text-amber-400 font-mono">25%</span>
+            </div>
+            <input type="range" id="sliderMaxWeightPct" min="20" max="50" step="1" value="25" class="w-full accent-amber-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">Strictly above this close weight triggers a trim.</span>
+          </div>
+          <div class="p-3 bg-dark-900 border border-gray-800 rounded-lg space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <label for="sliderTrimToPct" class="text-gray-400 font-medium">Trim target</label>
+              <span id="labelTrimToPct" class="font-bold text-cyan-400 font-mono">16%</span>
+            </div>
+            <input type="range" id="sliderTrimToPct" min="1" max="24" step="1" value="16" class="w-full accent-cyan-500 cursor-pointer">
+            <span class="text-[10px] text-gray-500 block">Floor whole units to sell toward this weight; never top up.</span>
+          </div>
+        </div>
+      </div>
 
     </section>
 
@@ -659,7 +699,7 @@
               <th class="py-2.5 px-3 text-right">Sharpe</th>
               <th class="py-2.5 px-3 text-right">Calmar</th>
               <th class="py-2.5 px-3 text-right">Win Rate</th>
-              <th class="py-2.5 px-3 text-right">Trades</th>
+              <th class="py-2.5 px-3 text-right">Round Trips / Events</th>
               <th class="py-2.5 px-3 text-center">Actions</th>
             </tr>
           </thead>
@@ -692,7 +732,7 @@
               <th class="py-3 px-3 text-right">Max DD</th>
               <th class="py-3 px-3 text-right">Sharpe</th>
               <th class="py-3 px-3 text-right">Calmar</th>
-              <th class="py-3 px-3 text-right">Trades</th>
+              <th class="py-3 px-3 text-right">Trips / Events</th>
               <th class="py-3 px-3 text-right">Win Rate</th>
             </tr>
           </thead>

@@ -17,6 +17,8 @@ from .filters import check_instrument_regime, evaluate_etf_filters, resolve_regi
 from .indicators import compute_all_indicators
 from .portfolio import (
     Position,
+    build_weight_trim_order,
+    cap_entry_units_by_weight,
     check_daily_stop_triggered,
     check_weekly_trend_break,
     compute_stops_at_entry,
@@ -44,6 +46,13 @@ class Trade:
     total_costs: float
     asset_class: str
     theme: str
+    signal_date: Optional[pd.Timestamp] = None
+    position_id: str = ""
+    partial_exit: bool = False
+    realized_pnl: float = 0.0
+    entry_basis: float = 0.0
+    brokerage: float = 0.0
+    entry_brokerage_allocated: float = 0.0
 
 
 def _calculate_risk_to_reward(entry_price: float, exit_price: float, initial_stop: float) -> float:
@@ -126,6 +135,7 @@ class BacktestEngine:
         daily_equity_records = []
         positions_history = []
         total_costs_paid = 0.0
+        position_sequence = 0
 
         # Identify month-ends and week-ends
         is_month_end_list = []
@@ -163,24 +173,57 @@ class BacktestEngine:
                 if np.isnan(open_p) or open_p <= 0:
                     open_p = pos.highest_close
 
-                # Apply slippage (lower price on sell)
+                is_partial_exit = ord_info.get("reason") == "weight_trim"
+                if is_partial_exit:
+                    exit_units = min(pos.units, math.floor(float(ord_info.get("units", 0))))
+                    if exit_units < 1:
+                        continue
+                else:
+                    exit_units = pos.units
+
+                # Apply slippage (lower price on sell).
                 fill_price = open_p * (1.0 - slippage_rate)
-                trade_val = fill_price * pos.units
+                trade_val = fill_price * exit_units
                 cost = trade_val * brokerage_rate
                 net_proceeds = trade_val - cost
                 cash += net_proceeds
                 total_costs_paid += cost
 
-                # Record closed trade
+                # Allocate the original entry commission/costs pro rata across
+                # partial exits. Legacy, cap-off returns keep their exact v1 formula.
+                initial_units = float(pos.metadata.get("initial_units", pos.units))
+                allocation_ratio = exit_units / initial_units if initial_units > 0 else 1.0
+                initial_entry_brokerage = float(pos.metadata.get("entry_brokerage_total", 0.0))
+                entry_brokerage_allocated = initial_entry_brokerage * allocation_ratio
+                initial_entry_costs = float(pos.metadata.get("entry_cost_total", 0.0))
+                allocated_entry_costs = initial_entry_costs * allocation_ratio
+                entry_notional = pos.entry_price * exit_units
+
+                # Record the realized exit event; partial rows retain the
+                # position's original entry and stop values.
                 holding_days = (current_date - pos.entry_date).days
                 gross_ret = (fill_price / pos.entry_price) - 1.0
-                net_ret = (net_proceeds / (pos.entry_price * pos.units)) - 1.0
+                if cfg.weight_cap.enabled:
+                    entry_basis = entry_notional + entry_brokerage_allocated
+                    realized_pnl = net_proceeds - entry_notional - entry_brokerage_allocated
+                    if is_partial_exit or pos.metadata.get("weight_trimmed", False):
+                        net_ret = realized_pnl / entry_basis if entry_basis > 0 else 0.0
+                    else:
+                        # With the cap enabled but no trim on this position,
+                        # retain v1's exact full-exit return convention.
+                        net_ret = (net_proceeds / entry_notional) - 1.0 if entry_notional > 0 else 0.0
+                    total_costs = cost + allocated_entry_costs
+                else:
+                    entry_basis = entry_notional
+                    net_ret = (net_proceeds / entry_notional) - 1.0 if entry_notional > 0 else 0.0
+                    realized_pnl = net_ret * entry_basis
+                    total_costs = cost + (exit_units * pos.entry_price * cost_rate)
+
                 risk_to_reward = _calculate_risk_to_reward(
                     entry_price=pos.entry_price,
                     exit_price=fill_price,
                     initial_stop=pos.initial_stop
                 )
-
                 closed_trades.append(Trade(
                     ticker=t,
                     entry_date=pos.entry_date,
@@ -189,16 +232,28 @@ class BacktestEngine:
                     exit_price=fill_price,
                     initial_stop=pos.initial_stop,
                     risk_to_reward=risk_to_reward,
-                    units=pos.units,
+                    units=exit_units,
                     exit_reason=ord_info["reason"],
                     holding_days=holding_days,
                     gross_return=gross_ret,
                     net_return=net_ret,
-                    total_costs=cost + (pos.units * pos.entry_price * cost_rate),
+                    total_costs=total_costs,
                     asset_class=pos.asset_class,
-                    theme=pos.theme
+                    theme=pos.theme,
+                    signal_date=ord_info.get("signal_date"),
+                    position_id=str(pos.metadata.get("position_id", f"{t}:{pos.entry_date}")),
+                    partial_exit=is_partial_exit,
+                    realized_pnl=realized_pnl,
+                    entry_basis=entry_basis,
+                    brokerage=cost,
+                    entry_brokerage_allocated=entry_brokerage_allocated,
                 ))
-                del positions[t]
+
+                if is_partial_exit and exit_units < pos.units:
+                    pos.metadata["weight_trimmed"] = True
+                    pos.units -= exit_units
+                else:
+                    del positions[t]
 
             # Current portfolio equity at open to size buys
             open_equity = cash
@@ -230,6 +285,17 @@ class BacktestEngine:
                 else:
                     units = math.floor(allocated_capital / (fill_price * (1.0 + brokerage_rate)))
 
+                if cfg.weight_cap.enabled:
+                    units = cap_entry_units_by_weight(
+                        units=units,
+                        raw_open_price=open_p,
+                        pretrade_equity=open_equity,
+                        max_weight_pct=cfg.weight_cap.max_weight_pct,
+                        slippage_rate=slippage_rate,
+                        brokerage_rate=brokerage_rate,
+                        fractional_units=cfg.execution.fractional_units,
+                    )
+
                 if units <= 0:
                     continue
 
@@ -260,6 +326,8 @@ class BacktestEngine:
                 ac = u_info.get("asset_class", "equity_sectoral")
                 th = u_info.get("theme", "general")
 
+                position_sequence += 1
+                position_id = f"{t}:{current_date.strftime('%Y-%m-%d')}:{position_sequence}"
                 positions[t] = Position(
                     ticker=t,
                     entry_date=current_date,
@@ -270,7 +338,13 @@ class BacktestEngine:
                     highest_close=fill_price,
                     atr_at_entry=signal_atr,
                     asset_class=ac,
-                    theme=th
+                    theme=th,
+                    metadata={
+                        "position_id": position_id,
+                        "initial_units": units,
+                        "entry_brokerage_total": cost,
+                        "entry_cost_total": trade_val * cost_rate,
+                    },
                 )
 
             # ---------------------------------------------------------
@@ -301,11 +375,18 @@ class BacktestEngine:
                     "units": pos.units,
                     "close": c_val,
                     "market_value": val,
+                    "entry_date": pos.entry_date,
+                    "entry_price": pos.entry_price,
+                    "initial_stop": pos.initial_stop,
                     "stop": pos.trailing_stop,
-                    "highest_close": pos.highest_close
+                    "highest_close": pos.highest_close,
+                    "position_id": str(pos.metadata.get("position_id", "")),
                 })
 
             total_equity = cash + market_value_positions
+            for snapshot in pos_snapshots:
+                snapshot["equity"] = total_equity
+                snapshot["weight"] = snapshot["market_value"] / total_equity if total_equity > 0 else 0.0
             daily_equity_records.append({
                 "date": current_date,
                 "cash": cash,
@@ -331,7 +412,8 @@ class BacktestEngine:
                         pending_orders.append({
                             "ticker": t,
                             "action": "SELL",
-                            "reason": f"stop_hit ({stop_reason})"
+                            "reason": f"stop_hit ({stop_reason})",
+                            "signal_date": current_date,
                         })
                         stop_sell_tickers.add(t)
 
@@ -350,9 +432,12 @@ class BacktestEngine:
                             pending_orders.append({
                                 "ticker": t,
                                 "action": "SELL",
-                                "reason": "weekly_trend_break"
+                                "reason": "weekly_trend_break",
+                                "signal_date": current_date,
                             })
                             stop_sell_tickers.add(t)
+
+            full_exit_tickers = set(stop_sell_tickers)
 
             # ---------------------------------------------------------
             # 5. Monthly Rebalance Check (at month-end Close)
@@ -413,8 +498,10 @@ class BacktestEngine:
                     pending_orders.append({
                         "ticker": s["ticker"],
                         "action": "SELL",
-                        "reason": s["reason"]
+                        "reason": s["reason"],
+                        "signal_date": current_date,
                     })
+                    full_exit_tickers.add(s["ticker"])
 
                 # Compute target weights for buys
                 retained_tickers = [t for t in active_positions.keys() if t not in {s["ticker"] for s in sell_orders}]
@@ -434,6 +521,33 @@ class BacktestEngine:
                         "signal_atr": atr_sig
                     })
 
+            # Close-based daily weight check. A full exit queued above wins over
+            # a trim; the partial sale is filled at the following session's open.
+            if cfg.weight_cap.enabled and cfg.weight_cap.check_frequency == "daily":
+                for ticker, pos in positions.items():
+                    if ticker in full_exit_tickers:
+                        continue
+                    ticker_df = self.aligned_dfs.get(ticker)
+                    close = (
+                        float(ticker_df.loc[current_date, "Close"])
+                        if ticker_df is not None and current_date in ticker_df.index
+                        else float(pos.highest_close)
+                    )
+                    if not math.isfinite(close) or close <= 0:
+                        continue
+                    trim_order = build_weight_trim_order(
+                        ticker=ticker,
+                        position_units=pos.units,
+                        close=close,
+                        total_equity=total_equity,
+                        max_weight_pct=cfg.weight_cap.max_weight_pct,
+                        trim_to_pct=cfg.weight_cap.trim_to_pct,
+                        full_exit_queued=ticker in full_exit_tickers,
+                    )
+                    if trim_order is not None:
+                        trim_order["signal_date"] = current_date
+                        pending_orders.append(trim_order)
+
         # Assemble results
         equity_df = pd.DataFrame(daily_equity_records)
         if not equity_df.empty:
@@ -444,16 +558,23 @@ class BacktestEngine:
                 "ticker": tr.ticker,
                 "entry_date": tr.entry_date,
                 "entry_price": tr.entry_price,
+                "signal_date": tr.signal_date,
                 "exit_date": tr.exit_date,
                 "exit_price": tr.exit_price,
                 "initial_stop": tr.initial_stop,
                 "risk_to_reward": tr.risk_to_reward,
                 "units": tr.units,
                 "exit_reason": tr.exit_reason,
+                "partial_exit": tr.partial_exit,
                 "holding_days": tr.holding_days,
                 "gross_return": tr.gross_return,
                 "net_return": tr.net_return,
+                "realized_pnl": tr.realized_pnl,
+                "entry_basis": tr.entry_basis,
+                "brokerage": tr.brokerage,
+                "entry_brokerage_allocated": tr.entry_brokerage_allocated,
                 "total_costs": tr.total_costs,
+                "position_id": tr.position_id,
                 "asset_class": tr.asset_class,
                 "theme": tr.theme
             } for tr in closed_trades
@@ -509,7 +630,8 @@ def main():
         equity_df=results["equity_df"],
         trades_df=results["trades_df"],
         benchmark_equity=bench_equity,
-        starting_capital=cfg.backtest.initial_capital
+        starting_capital=cfg.backtest.initial_capital,
+        positions_df=results["positions_df"],
     )
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")

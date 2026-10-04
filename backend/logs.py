@@ -47,6 +47,8 @@ def save_backtest_run(
         "parameters": parameters,
         "metrics": metrics,
         "trades_count": len(trades) if trades else 0,
+        "exit_event_count": metrics.get("exit_event_count", len(trades) if trades else 0),
+        "round_trip_trades": metrics.get("round_trip_trades", metrics.get("trade_metrics", {}).get("round_trip_trades", len(trades) if trades else 0)),
         "equity_curve": equity_curve,
         "trades": trades or []
     }
@@ -73,6 +75,8 @@ def list_backtest_runs() -> List[Dict[str, Any]]:
                     "parameters": data.get("parameters", {}),
                     "metrics": data.get("metrics", {}),
                     "trades_count": data.get("trades_count", len(data.get("trades", []))),
+                    "exit_event_count": data.get("exit_event_count", len(data.get("trades", []))),
+                    "round_trip_trades": data.get("round_trip_trades", data.get("metrics", {}).get("round_trip_trades", data.get("trades_count", len(data.get("trades", []))))),
                     "data_points": len(data.get("equity_curve", []))
                 })
         except Exception:

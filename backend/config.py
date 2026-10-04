@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Literal, Optional, Union
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 def resolve_path(path: Union[str, Path]) -> Path:
@@ -84,6 +84,19 @@ class RegimeConfig(BaseModel):
     )
 
 
+class WeightCapConfig(BaseModel):
+    enabled: bool = False
+    max_weight_pct: float = Field(default=25.0, gt=0.0, le=100.0)
+    trim_to_pct: float = Field(default=16.0, gt=0.0, lt=100.0)
+    check_frequency: Literal["daily"] = "daily"
+
+    @model_validator(mode="after")
+    def target_below_trigger(self) -> "WeightCapConfig":
+        if self.trim_to_pct >= self.max_weight_pct:
+            raise ValueError("trim_to_pct must be below max_weight_pct")
+        return self
+
+
 class PortfolioConfig(BaseModel):
     max_positions: int = 6
     entry_rank_limit: int = 6
@@ -140,6 +153,7 @@ class StrategyConfig(BaseModel):
     filters: FiltersConfig = Field(default_factory=FiltersConfig)
     regime: RegimeConfig = Field(default_factory=RegimeConfig)
     portfolio: PortfolioConfig = Field(default_factory=PortfolioConfig)
+    weight_cap: WeightCapConfig = Field(default_factory=WeightCapConfig)
     exits: ExitsConfig = Field(default_factory=ExitsConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)

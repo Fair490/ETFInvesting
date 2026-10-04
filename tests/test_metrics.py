@@ -27,6 +27,9 @@ def test_drawdown_metrics():
     # Peak is 120, trough is 96 -> (96 - 120) / 120 = -24 / 120 = -0.20 (-20%)
     dd = compute_drawdown_metrics(equity)
     assert np.isclose(dd["max_drawdown"], -0.20)
+    assert dd["max_drawdown_peak_date"] == "2024-01-02"
+    assert dd["max_drawdown_trough_date"] == "2024-01-03"
+    assert dd["max_drawdown_recovery_date"] == "2024-01-05"
 
 
 def test_trade_metrics():
@@ -36,6 +39,8 @@ def test_trade_metrics():
     ])
     tm = compute_trade_metrics(trades, starting_capital=100000.0)
     assert tm["n_trades"] == 2
+    assert tm["exit_event_count"] == 2
+    assert tm["round_trip_trades"] == 2
     assert tm["hit_rate"] == 0.50
     assert np.isclose(tm["avg_win"], 0.10)
     assert np.isclose(tm["avg_loss"], -0.05)

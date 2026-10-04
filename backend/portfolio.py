@@ -3,6 +3,7 @@ Portfolio logic: entry, exit, sizing, and stop tracking.
 Shared by both scanner and backtester (no duplicated logic).
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -127,6 +128,103 @@ def check_weekly_trend_break(
     return weekly_close < sma_val
 
 
+def compute_position_weight(position_value: float, total_equity: float) -> float:
+    """Return a marked position's weight as a fraction of total equity."""
+    if not math.isfinite(position_value) or not math.isfinite(total_equity) or total_equity <= 0:
+        return 0.0
+    return max(0.0, float(position_value)) / float(total_equity)
+
+
+def compute_weight_trim_units(
+    position_units: float,
+    close: float,
+    total_equity: float,
+    max_weight_pct: float,
+    trim_to_pct: float,
+) -> int:
+    """Compute whole units to sell at the close to approach the target weight.
+
+    The trigger is strict: a position at exactly ``max_weight_pct`` is not
+    trimmed. The returned quantity follows the specified floor formula.
+    """
+    values = (position_units, close, total_equity, max_weight_pct, trim_to_pct)
+    if not all(math.isfinite(float(value)) for value in values):
+        return 0
+    if position_units <= 0 or close <= 0 or total_equity <= 0:
+        return 0
+    if trim_to_pct < 0 or max_weight_pct <= 0 or trim_to_pct >= max_weight_pct:
+        return 0
+
+    position_value = float(position_units) * float(close)
+    if compute_position_weight(position_value, total_equity) <= float(max_weight_pct) / 100.0:
+        return 0
+
+    excess_value = position_value - (float(trim_to_pct) / 100.0 * float(total_equity))
+    units_to_sell = math.floor(excess_value / float(close))
+    return max(0, min(math.floor(float(position_units)), units_to_sell))
+
+
+def build_weight_trim_order(
+    ticker: str,
+    position_units: float,
+    close: float,
+    total_equity: float,
+    max_weight_pct: float,
+    trim_to_pct: float,
+    full_exit_queued: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Return a partial-sell order unless a full exit is already queued."""
+    if full_exit_queued:
+        return None
+    units_to_sell = compute_weight_trim_units(
+        position_units=position_units,
+        close=close,
+        total_equity=total_equity,
+        max_weight_pct=max_weight_pct,
+        trim_to_pct=trim_to_pct,
+    )
+    if units_to_sell < 1:
+        return None
+    return {
+        "ticker": ticker,
+        "action": "SELL",
+        "units": units_to_sell,
+        "reason": "weight_trim",
+    }
+
+
+def cap_entry_units_by_weight(
+    units: float,
+    raw_open_price: float,
+    pretrade_equity: float,
+    max_weight_pct: float,
+    slippage_rate: float,
+    brokerage_rate: float,
+    fractional_units: bool = False,
+) -> float:
+    """Cap whole-unit entry size using post-fill open mark-to-market equity.
+
+    Post-fill equity includes the cash drag from the existing slippage and
+    brokerage model. The position is marked at the unadjusted market open.
+    """
+    values = (units, raw_open_price, pretrade_equity, max_weight_pct, slippage_rate, brokerage_rate)
+    if not all(math.isfinite(float(value)) for value in values):
+        return 0
+    if units <= 0 or raw_open_price <= 0 or pretrade_equity <= 0 or max_weight_pct <= 0:
+        return 0
+
+    cap = float(max_weight_pct) / 100.0
+    fill_price = float(raw_open_price) * (1.0 + float(slippage_rate))
+    equity_drag_per_unit = fill_price * (1.0 + float(brokerage_rate)) - float(raw_open_price)
+    denominator = float(raw_open_price) + cap * equity_drag_per_unit
+    if denominator <= 0:
+        return 0
+    max_units = cap * float(pretrade_equity) / denominator
+    if fractional_units:
+        return max(0.0, min(float(units), max_units))
+    return max(0, min(math.floor(float(units)), math.floor(max_units)))
+
+
 def compute_target_weights(
     buying_tickers: List[str],
     retained_tickers: List[str],
@@ -142,8 +240,12 @@ def compute_target_weights(
     sizing_mode = cfg.portfolio.sizing
     weights: Dict[str, float] = {}
 
+    entry_weight_cap = (
+        cfg.weight_cap.max_weight_pct / 100.0 if cfg.weight_cap.enabled else 1.0
+    )
+
     if sizing_mode == "equal_weight":
-        eq_w = 1.0 / max_pos
+        eq_w = min(1.0 / max_pos, entry_weight_cap)
         for t in buying_tickers:
             weights[t] = eq_w
         return weights
@@ -159,7 +261,7 @@ def compute_target_weights(
         inv_vols[t] = 1.0 / v
 
     total_inv = sum(inv_vols.values()) if inv_vols else 1.0
-    cap = cfg.portfolio.inverse_vol_cap
+    cap = min(cfg.portfolio.inverse_vol_cap, entry_weight_cap)
 
     for t in buying_tickers:
         raw_w = inv_vols.get(t, 0.0) / total_inv

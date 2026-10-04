@@ -128,6 +128,18 @@ If an index series is missing or has fewer than 200 valid closes for its SMA, th
 
 Each new buy targets **1 / 6 of open portfolio equity** (about 16.7%), limited by available cash. Existing retained positions are not automatically resized at each monthly review. The code floors units to whole shares because `fractional_units = false`; if cash is insufficient, units are reduced to fit.
 
+### Optional single-ETF weight cap
+
+The cap is **disabled by default** (`weight_cap.enabled = false`), so it does not alter default v1 entries, exits, stops, ranking, or sizing. When enabled, it adds a per-position entry ceiling using the configured trigger weight, then checks existing positions daily:
+
+1. At each close, calculate `position units × close / total portfolio equity` (cash plus all marked positions).
+2. Queue a trim only when the marked weight is **strictly greater** than `max_weight_pct` (default 25%). At exactly the trigger, do nothing.
+3. Sell `floor((position market value − (trim_to_pct / 100) × portfolio equity) / close)` whole units, bounded by the units held. The default target is 16%; the target must be positive and below the trigger.
+4. Fill the trim at the next available open using the existing adverse sell slippage and per-side brokerage. Full exits already queued by a stop, weekly trend break, or month-end rank review take priority and suppress a trim.
+5. A trim does not change the original entry date/price, initial or trailing stop, or remaining units' position identity. It never causes a top-up. Proceeds stay in cash until the ordinary monthly candidate-selection process.
+
+Entry sizing is additionally capped at the configured maximum weight only while this feature is enabled. It does not resize retained holdings at month-end. This entry ceiling is part of the optional cap and is not active in the default configuration.
+
 A current asset-class cap is defined for `commodity` and `us_equity`; no separate class cap is configured for `equity_sectoral`, `intl_equity`, or `debt_cash`. The two-per-theme limit still applies to all themes.
 
 ## 7. Exit rules
@@ -140,6 +152,7 @@ Under the default `stop_check_price = close`, exit conditions are evaluated at t
 | **Hard / initial stop** | The stop check price is at or below the effective stop, and the initial stop is the higher stop. | Every session |
 | **Trailing stop** | The stop check price is at or below the effective stop, and the trailing stop is the higher stop. | Every session |
 | **Weekly trend break** | On the final benchmark session of the week, the ETF's daily close is below its daily SMA150. | Weekly check |
+| **Optional weight trim** | When enabled, close-marked position weight is strictly above `max_weight_pct`; floor units to sell toward `trim_to_pct`. A queued full exit takes priority. | Every session |
 
 ### Initial and trailing stops
 
@@ -158,7 +171,8 @@ The configuration supports `mode: atr` as an alternative to percent stops. With 
 
 ## 8. Order fills, costs, and cash
 
-- Pending **sells fill before buys** at the next session's open, freeing cash for purchases.
+- Pending **sells fill before buys** at the next session's open, freeing cash for purchases. Weight-trim proceeds remain cash and are not used to top up the trimmed ETF; they are available to the normal monthly entry process.
+- Each trim sells the floored whole-unit quantity queued from the prior close and is charged the usual sell slippage and brokerage. If a full exit is queued for that holding, the trim is skipped.
 - Buy fill price: `open × (1 + 5 / 10,000)` (5 bps adverse slippage).
 - Sell fill price: `open × (1 - 5 / 10,000)` (5 bps adverse slippage).
 - Brokerage/transaction cost: **10 bps per side**, charged on trade value in addition to the slippage-adjusted fill.
@@ -180,7 +194,9 @@ R-multiple = (exit fill price - entry fill price) / 1R
 
 A positive result is a gain in R; a negative result is a loss in R. If there is no valid positive initial risk (for example, stops are disabled), the backend stores `0.0` and the UI displays the R:R as unavailable (`—`).
 
-The UI normalizes verbose engine exit details into these audit badges: `rank_exit`, `hard_stop` (initial stop), `trailing_stop`, and `weekly_trend_break`.
+Every exit is stored as an **exit-event row**. A weight trim is labeled `weight_trim` and records the signal close date, next-open fill date/price, units sold, event P/L percentage, exit brokerage, allocated entry brokerage, and the original entry/stop fields. The remaining position keeps the same position ID and original entry/stop values. Event rows are not counted as separate completed trades: headline win rate, average win/loss, and profit factor count one result per position ID, and only positions with a final full-exit event count as completed round trips. For trimmed positions, all exit events' realized P/L and entry basis are aggregated; positions without trims keep the legacy v1 full-exit return calculation. Trim-only groups for positions still open at the end remain event rows but are excluded from closed round-trip statistics. The UI/CSV trade log shows each event row separately and labels event-level summaries as such.
+
+The UI normalizes verbose engine exit details into these audit badges: `rank_exit`, `hard_stop` (initial stop), `trailing_stop`, `weekly_trend_break`, and `weight_trim`.
 
 ## 10. Custom Strategy Tester overrides
 
@@ -191,8 +207,9 @@ The Custom Strategy Tester changes the following v1 parameters per run:
 - Trailing-stop percentage (default 20%).
 - Monthly rank-exit threshold (default rank 6).
 - Volatility adjustment on/off (default on).
+- Optional single-ETF weight cap (default off), with a daily close trigger and trim target (default 25% / 16%). The trigger must be strictly above the target. When enabled, the same maximum weight is also applied as a ceiling to new entries.
 
-The tester sends `skip_recent_days = 0`. Universe eligibility, qualification filters, benchmark regime, monthly schedule, position limits, sizing, and execution costs otherwise use the v1 configuration.
+The tester sends `skip_recent_days = 0`. Universe eligibility, qualification filters, benchmark regime, monthly schedule, position limits, and execution costs otherwise use the v1 configuration. All controls other than the optional cap preserve the configured v1 rules.
 
 ## 11. Configuration reference
 
@@ -210,6 +227,8 @@ The tester sends `skip_recent_days = 0`. Universe eligibility, qualification fil
 | Qualification filters | SMA150, rising SMA150, SMA200, within 20% of 52-week high, positive 6M return |
 | Regime | Per-ticker mapped index close ≥ SMA200; Indian equities use `^CRSLDX`, international ETFs use their own index, gold/silver exempt |
 | Max positions / per-theme cap | 6 / 2 |
+| Single-ETF weight cap | Disabled by default; daily trigger 25%, trim target 16% |
+| Entry weight ceiling with cap enabled | Configured maximum weight; off when cap disabled |
 | Rank exit | Enabled; exit above rank 6 or if unranked/ineligible |
 | Initial / trailing stop | 15% / 20% |
 | Weekly trend exit | Enabled; daily close below daily SMA150 at weekly check |

@@ -26,14 +26,30 @@ def compute_cagr(equity: pd.Series) -> float:
 
 def compute_drawdown_metrics(equity: pd.Series) -> Dict[str, Any]:
     if equity.empty:
-        return {"max_drawdown": 0.0, "avg_drawdown": 0.0, "max_duration_days": 0}
+        return {
+            "max_drawdown": 0.0,
+            "avg_drawdown": 0.0,
+            "max_duration_days": 0,
+            "max_drawdown_peak_date": None,
+            "max_drawdown_trough_date": None,
+            "max_drawdown_recovery_date": None,
+        }
 
     cum_max = equity.cummax()
     dd = (equity - cum_max) / cum_max
     max_dd = float(dd.min())
     avg_dd = float(dd[dd < 0].mean()) if (dd < 0).any() else 0.0
 
-    # Max duration in days
+    trough_date = dd.idxmin()
+    prior_to_trough = equity.loc[:trough_date]
+    peak_value = float(prior_to_trough.max())
+    peak_dates = prior_to_trough.index[prior_to_trough == peak_value]
+    peak_date = peak_dates[-1] if len(peak_dates) else None
+    after_trough = equity.loc[trough_date:]
+    recovered = after_trough[after_trough >= peak_value]
+    recovery_date = recovered.index[0] if len(recovered) else None
+
+    # Max duration in observations (legacy field name retained for compatibility).
     is_underwater = dd < 0
     duration = 0
     max_duration = 0
@@ -45,10 +61,18 @@ def compute_drawdown_metrics(equity: pd.Series) -> Dict[str, Any]:
         else:
             duration = 0
 
+    def _date_text(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        return pd.Timestamp(value).strftime("%Y-%m-%d")
+
     return {
         "max_drawdown": max_dd,
         "avg_drawdown": avg_dd,
-        "max_duration_days": max_duration
+        "max_duration_days": max_duration,
+        "max_drawdown_peak_date": _date_text(peak_date),
+        "max_drawdown_trough_date": _date_text(trough_date),
+        "max_drawdown_recovery_date": _date_text(recovery_date),
     }
 
 
@@ -87,7 +111,12 @@ def compute_trade_metrics(trades_df: pd.DataFrame, starting_capital: float) -> D
     if trades_df.empty:
         return {
             "n_trades": 0,
+            "total_trades": 0,
+            "exit_event_count": 0,
+            "round_trip_trades": 0,
+            "weight_trim_count": 0,
             "hit_rate": 0.0,
+            "exit_event_hit_rate": 0.0,
             "avg_win": 0.0,
             "avg_loss": 0.0,
             "payoff_ratio": 0.0,
@@ -95,34 +124,103 @@ def compute_trade_metrics(trades_df: pd.DataFrame, starting_capital: float) -> D
             "avg_holding_days": 0.0,
             "exit_reasons": {},
             "total_costs": 0.0,
-            "costs_pct_capital": 0.0
+            "costs_pct_capital": 0.0,
         }
 
-    n_trades = len(trades_df)
-    net_rets = trades_df["net_return"]
-    wins = net_rets[net_rets > 0]
-    losses = net_rets[net_rets <= 0]
+    exit_event_count = len(trades_df)
+    net_rets = pd.to_numeric(trades_df["net_return"], errors="coerce").fillna(0.0)
+    has_partial_exits = (
+        "partial_exit" in trades_df.columns
+        and trades_df["partial_exit"].fillna(False).astype(bool).any()
+    )
 
-    hit_rate = len(wins) / n_trades if n_trades > 0 else 0.0
+    # Preserve legacy baseline calculations exactly when there are no partial
+    # exits. With trims, aggregate realized P/L and invested basis by position
+    # before calculating win rate and profit factor.
+    if not has_partial_exits:
+        round_trip_returns = net_rets.reset_index(drop=True)
+        round_trip_holding_days = (
+            pd.to_numeric(trades_df["holding_days"], errors="coerce").fillna(0.0).reset_index(drop=True)
+            if "holding_days" in trades_df.columns
+            else pd.Series([0.0] * exit_event_count)
+        )
+    else:
+        if "position_id" in trades_df.columns and trades_df["position_id"].fillna("").astype(str).str.len().gt(0).all():
+            grouped = trades_df.groupby("position_id", sort=False, dropna=False)
+        elif {"ticker", "entry_date"}.issubset(trades_df.columns):
+            grouped = trades_df.groupby(["ticker", "entry_date"], sort=False, dropna=False)
+        else:
+            grouped = [(idx, trades_df.loc[[idx]]) for idx in trades_df.index]
+
+        trip_returns = []
+        trip_holding_days = []
+        for _, group in grouped:
+            # Open positions can have realized trim events without a completed
+            # round trip. Keep those rows in event-level output, but exclude
+            # them from closed-trade win-rate/profit-factor statistics.
+            group_has_partial = (
+                "partial_exit" in group.columns
+                and group["partial_exit"].fillna(False).astype(bool).any()
+            )
+            if "partial_exit" in group.columns and group["partial_exit"].fillna(False).astype(bool).all():
+                continue
+            if not group_has_partial:
+                # Preserve the legacy v1 full-exit return for unaffected
+                # positions; only trimmed positions need event aggregation.
+                trip_returns.append(float(pd.to_numeric(group["net_return"], errors="coerce").fillna(0.0).iloc[-1]))
+                trip_holding_days.append(
+                    float(pd.to_numeric(group["holding_days"], errors="coerce").fillna(0.0).max())
+                    if "holding_days" in group.columns else 0.0
+                )
+                continue
+            if {"realized_pnl", "entry_basis"}.issubset(group.columns):
+                realized_pnl = float(pd.to_numeric(group["realized_pnl"], errors="coerce").fillna(0.0).sum())
+                entry_basis = float(pd.to_numeric(group["entry_basis"], errors="coerce").fillna(0.0).sum())
+            elif {"entry_price", "units"}.issubset(group.columns):
+                basis = pd.to_numeric(group["entry_price"], errors="coerce").fillna(0.0) * pd.to_numeric(group["units"], errors="coerce").fillna(0.0)
+                entry_basis = float(basis.sum())
+                realized_pnl = float((pd.to_numeric(group["net_return"], errors="coerce").fillna(0.0) * basis).sum())
+            else:
+                entry_basis = float(len(group))
+                realized_pnl = float(pd.to_numeric(group["net_return"], errors="coerce").fillna(0.0).sum())
+            trip_returns.append(realized_pnl / entry_basis if entry_basis > 0 else 0.0)
+            if "holding_days" in group.columns:
+                trip_holding_days.append(float(pd.to_numeric(group["holding_days"], errors="coerce").fillna(0.0).max()))
+            else:
+                trip_holding_days.append(0.0)
+        round_trip_returns = pd.Series(trip_returns, dtype=float)
+        round_trip_holding_days = pd.Series(trip_holding_days, dtype=float)
+
+    round_trip_trades = len(round_trip_returns)
+    wins = round_trip_returns[round_trip_returns > 0]
+    losses = round_trip_returns[round_trip_returns <= 0]
+    hit_rate = len(wins) / round_trip_trades if round_trip_trades > 0 else 0.0
     avg_win = float(wins.mean()) if len(wins) > 0 else 0.0
     avg_loss = float(losses.mean()) if len(losses) > 0 else 0.0
     payoff_ratio = abs(avg_win / avg_loss) if avg_loss != 0 else 0.0
     expectancy = (hit_rate * avg_win) + ((1.0 - hit_rate) * avg_loss)
-    avg_holding = float(trades_df["holding_days"].mean())
+    avg_holding = float(round_trip_holding_days.mean()) if len(round_trip_holding_days) else 0.0
 
     gross_win = float(wins.sum()) if len(wins) > 0 else 0.0
     gross_loss = abs(float(losses.sum())) if len(losses) > 0 else 0.0
     profit_factor = float(gross_win / gross_loss) if gross_loss > 0 else (10.0 if gross_win > 0 else 0.0)
 
-    exit_reasons = trades_df["exit_reason"].value_counts().to_dict()
-    total_costs = float(trades_df["total_costs"].sum())
+    exit_reasons = trades_df["exit_reason"].value_counts().to_dict() if "exit_reason" in trades_df.columns else {}
+    cost_values = trades_df["total_costs"] if "total_costs" in trades_df.columns else pd.Series(0.0, index=trades_df.index)
+    total_costs = float(pd.to_numeric(cost_values, errors="coerce").fillna(0.0).sum())
     costs_pct = (total_costs / starting_capital) * 100.0 if starting_capital > 0 else 0.0
+    trim_count = int((trades_df.get("exit_reason", pd.Series(index=trades_df.index, dtype=object)) == "weight_trim").sum())
+    event_hit_rate = float((net_rets > 0).mean()) if exit_event_count else 0.0
 
     return {
-        "n_trades": n_trades,
-        "total_trades": n_trades,
+        "n_trades": exit_event_count,
+        "total_trades": exit_event_count,
+        "exit_event_count": exit_event_count,
+        "round_trip_trades": round_trip_trades,
+        "weight_trim_count": trim_count,
         "profit_factor": profit_factor,
         "hit_rate": hit_rate,
+        "exit_event_hit_rate": event_hit_rate,
         "avg_win": avg_win,
         "avg_loss": avg_loss,
         "payoff_ratio": payoff_ratio,
@@ -130,7 +228,7 @@ def compute_trade_metrics(trades_df: pd.DataFrame, starting_capital: float) -> D
         "avg_holding_days": avg_holding,
         "exit_reasons": exit_reasons,
         "total_costs": total_costs,
-        "costs_pct_capital": costs_pct
+        "costs_pct_capital": costs_pct,
     }
 
 
@@ -173,7 +271,8 @@ def compute_full_metrics(
     trades_df: pd.DataFrame,
     benchmark_equity: Optional[pd.Series] = None,
     starting_capital: float = 1000000.0,
-    rf_annual: float = 0.06
+    rf_annual: float = 0.06,
+    positions_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Computes complete performance report across all categories.
@@ -195,7 +294,28 @@ def compute_full_metrics(
     # Annualized turnover
     days = (eq.index[-1] - eq.index[0]).days if len(eq) > 1 else 365
     years = max(0.1, days / 365.25)
-    annual_turnover = (trade_stats["n_trades"] / years) if years > 0 else 0.0
+    annual_turnover = (trade_stats["round_trip_trades"] / years) if years > 0 else 0.0
+
+    if "n_positions" in equity_df:
+        avg_positions = float(pd.to_numeric(equity_df["n_positions"], errors="coerce").fillna(0.0).mean())
+    else:
+        avg_positions = 0.0
+    if {"cash", "equity"}.issubset(equity_df.columns):
+        cash_pct_series = pd.to_numeric(equity_df["cash"], errors="coerce") / pd.to_numeric(equity_df["equity"], errors="coerce")
+        cash_pct_series = cash_pct_series.replace([np.inf, -np.inf], np.nan).dropna()
+        avg_cash_pct = float(cash_pct_series.mean() * 100.0) if not cash_pct_series.empty else 0.0
+    else:
+        avg_cash_pct = 0.0
+
+    position_weights = pd.Series(dtype=float)
+    if positions_df is not None and not positions_df.empty:
+        if "weight" in positions_df.columns:
+            position_weights = pd.to_numeric(positions_df["weight"], errors="coerce")
+        elif {"market_value", "equity"}.issubset(positions_df.columns):
+            position_weights = pd.to_numeric(positions_df["market_value"], errors="coerce") / pd.to_numeric(positions_df["equity"], errors="coerce")
+        position_weights = position_weights.replace([np.inf, -np.inf], np.nan).dropna()
+    avg_position_weight_pct = float(position_weights.mean() * 100.0) if not position_weights.empty else 0.0
+    max_position_weight_pct = float(position_weights.max() * 100.0) if not position_weights.empty else 0.0
 
     # Benchmark metrics if provided
     bench_metrics = {}
@@ -215,6 +335,11 @@ def compute_full_metrics(
         "total_return": tot_ret,
         "cagr": cagr,
         "max_drawdown": dd_metrics["max_drawdown"],
+        "max_drawdown_peak_date": dd_metrics["max_drawdown_peak_date"],
+        "max_drawdown_trough_date": dd_metrics["max_drawdown_trough_date"],
+        "max_drawdown_recovery_date": dd_metrics["max_drawdown_recovery_date"],
+        "max_drawdown_start_date": dd_metrics["max_drawdown_peak_date"],
+        "max_drawdown_end_date": dd_metrics["max_drawdown_trough_date"],
         "avg_drawdown": dd_metrics["avg_drawdown"],
         "longest_drawdown_days": dd_metrics["max_duration_days"],
         "volatility": risk_ratios["volatility"],
@@ -223,6 +348,13 @@ def compute_full_metrics(
         "calmar": calmar,
         "avg_exposure": avg_exposure,
         "time_in_cash": time_in_cash,
+        "avg_positions": avg_positions,
+        "avg_cash_pct": avg_cash_pct,
+        "avg_position_weight_pct": avg_position_weight_pct,
+        "max_position_weight_pct": max_position_weight_pct,
+        "round_trip_trades": trade_stats["round_trip_trades"],
+        "exit_event_count": trade_stats["exit_event_count"],
+        "weight_trim_count": trade_stats["weight_trim_count"],
         "annual_turnover": annual_turnover,
         "trade_metrics": trade_stats,
         "calendar_metrics": cal_stats,

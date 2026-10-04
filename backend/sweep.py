@@ -40,7 +40,8 @@ def run_experiment(
     metrics = compute_full_metrics(
         equity_df=res["equity_df"],
         trades_df=res["trades_df"],
-        starting_capital=cfg.backtest.initial_capital
+        starting_capital=cfg.backtest.initial_capital,
+        positions_df=res["positions_df"],
     )
     return {
         "experiment_id": exp_id,
@@ -49,7 +50,10 @@ def run_experiment(
         "max_drawdown": metrics["max_drawdown"],
         "sharpe": metrics["sharpe"],
         "calmar": metrics["calmar"],
-        "n_trades": metrics["trade_metrics"]["n_trades"],
+        "n_trades": metrics["trade_metrics"]["exit_event_count"],
+        "exit_event_count": metrics["trade_metrics"]["exit_event_count"],
+        "round_trip_trades": metrics["trade_metrics"]["round_trip_trades"],
+        "weight_trim_count": metrics["trade_metrics"]["weight_trim_count"],
         "hit_rate": metrics["trade_metrics"]["hit_rate"]
     }
 
@@ -155,7 +159,7 @@ def run_all_sweeps(
     tbl.add_column("Max DD", justify="right")
     tbl.add_column("Sharpe", justify="right")
     tbl.add_column("Calmar", justify="right")
-    tbl.add_column("Trades", justify="right")
+    tbl.add_column("Trips / Events", justify="right")
     tbl.add_column("Win Rate", justify="right")
 
     for _, row in df_res.iterrows():
@@ -165,7 +169,7 @@ def run_all_sweeps(
             f"{row['max_drawdown']*100:.2f}%",
             f"{row['sharpe']:.2f}",
             f"{row['calmar']:.2f}",
-            str(int(row["n_trades"])),
+            f"{int(row['round_trip_trades'])} / {int(row['exit_event_count'])}",
             f"{row['hit_rate']*100:.1f}%"
         )
 

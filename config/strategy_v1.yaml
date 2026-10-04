@@ -42,6 +42,12 @@ portfolio:
   inverse_vol_cap: 0.25
   rebalance_offset_days: 0
 
+weight_cap:
+  enabled: false               # OFF preserves the v1 baseline by default
+  max_weight_pct: 25           # trim trigger
+  trim_to_pct: 16              # post-trim target
+  check_frequency: daily       # evaluated at close; fills at next open
+
 exits:
   rank_exit:       {enabled: true, exit_rank: 6}
   weekly_trend_break: {enabled: true, ma_days: 150}
