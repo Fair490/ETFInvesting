@@ -123,6 +123,7 @@ def run_all_sweeps(
     for rk in [6, 8, 10, 12]:
         c = deepcopy(base_cfg)
         c.exits.rank_exit.exit_rank = rk
+        c.exits.rank_exit.exit_rank_override_enabled = True
         results.append(run_experiment(f"E8_exit_rank_{rk}", c, aligned_dfs, bench_df, universe_df, regime_dfs=regime_dfs))
 
     # E10: Number of positions

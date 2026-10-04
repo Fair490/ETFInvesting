@@ -538,9 +538,11 @@ function getTradeReturn(trade) {
 
 function getExitReasonCategory(reason) {
   const value = String(reason ?? '').toLowerCase();
+  if (value.includes('supertrend_exit')) return 'supertrend_exit';
   if (value.includes('weekly_trend_break')) return 'weekly_trend_break';
   if (value.includes('trailing_stop')) return 'trailing_stop';
   if (value.includes('hard_stop') || value.includes('initial_stop') || value.includes('stop_hit')) return 'hard_stop';
+  if (value.includes('weight_trim')) return 'weight_trim';
   if (value.includes('rank_exit') || value.includes('ineligible') || value.includes('missing')) return 'rank_exit';
   return value.trim() || 'unclassified';
 }
@@ -585,6 +587,7 @@ function getFilteredTradeEntries(prefix) {
     const searchText = [
       trade.ticker,
       trade.theme,
+      trade.exempt_theme,
       trade.exit_reason,
       getExitReasonCategory(trade.exit_reason),
     ].join(' ').toLowerCase();
@@ -630,13 +633,14 @@ function renderExitReasonBadge(reason) {
   const category = getExitReasonCategory(reason);
   const styles = {
     rank_exit: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
+    supertrend_exit: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30',
     hard_stop: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
     trailing_stop: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
     weekly_trend_break: 'bg-blue-500/10 text-blue-300 border-blue-500/30',
-    weight_trim: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30',
+    weight_trim: 'bg-teal-500/10 text-teal-300 border-teal-500/30',
   };
   const tone = styles[category] || 'bg-gray-700/50 text-gray-300 border-gray-600';
-  const rawLabel = ['rank_exit', 'hard_stop', 'trailing_stop', 'weekly_trend_break'].includes(category)
+  const rawLabel = ['rank_exit', 'supertrend_exit', 'weight_trim', 'hard_stop', 'trailing_stop', 'weekly_trend_break'].includes(category)
     ? category
     : String(reason || 'unclassified');
   return `<span class="inline-flex whitespace-nowrap px-2 py-1 rounded-md border text-[10px] font-bold ${tone}" title="${escapeHtml(reason || 'Unclassified exit trigger')}">${escapeHtml(rawLabel)}</span>`;
@@ -664,11 +668,11 @@ function renderTradeLog(prefix) {
   if (!tbody) return;
 
   if (allEntries.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="14" class="text-center py-8 text-gray-500">No exit events are available for this run.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="15" class="text-center py-8 text-gray-500">No exit events are available for this run.</td></tr>';
     return;
   }
   if (visibleEntries.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="14" class="text-center py-8 text-gray-500">No exit events match the selected filter or search.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="15" class="text-center py-8 text-gray-500">No exit events match the selected filter or search.</td></tr>';
     return;
   }
 
@@ -676,12 +680,13 @@ function renderTradeLog(prefix) {
     const result = getTradeReturn(trade);
     const resultTone = result === null ? 'text-gray-400' : (result > 0 ? 'text-emerald-400' : (result < 0 ? 'text-rose-400' : 'text-gray-300'));
     const signedResult = result === null ? '—' : `${result > 0 ? '+' : ''}${(result * 100).toFixed(2)}%`;
-    const days = finiteNumber(trade.holding_days);
+    const days = finiteNumber(trade.days_held ?? trade.holding_days);
     const rMultiple = getTradeRMultiple(trade);
     const rLabel = rMultiple === null
       ? '—'
       : `1 : ${Math.abs(rMultiple).toFixed(2)} <span class="block text-[10px] ${rMultiple >= 0 ? 'text-cyan-300' : 'text-rose-300'}">(${rMultiple > 0 ? '+' : ''}${rMultiple.toFixed(2)}R)</span>`;
     const theme = trade.theme || 'general';
+    const exemptTheme = trade.exempt_theme || '';
 
     return `
       <tr class="hover:bg-dark-700/50 transition">
@@ -690,6 +695,7 @@ function renderTradeLog(prefix) {
           <div class="font-bold text-white">${escapeHtml(trade.ticker || '—')}</div>
           <span class="inline-flex mt-1 px-1.5 py-0.5 rounded bg-dark-700 text-[10px] text-gray-400 border border-gray-700">${escapeHtml(theme)}</span>
         </td>
+        <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${exemptTheme ? escapeHtml(exemptTheme) : '—'}</td>
         <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.signal_date || '—')}</td>
         <td class="py-3 px-3 text-gray-300 whitespace-nowrap">${escapeHtml(trade.entry_date || '—')}</td>
         <td class="py-3 px-3 text-right text-gray-200 whitespace-nowrap">${fmtPrice(trade.entry_price)}</td>
@@ -720,8 +726,8 @@ function csvCell(value) {
 function exportTradeLogs(prefix) {
   const entries = getFilteredTradeEntries(prefix);
   const rows = [[
-    '#', 'ETF Ticker', 'Theme', 'Signal Close Date', 'Entry Date', 'Entry Fill Price', 'Exit Date', 'Exit Fill Price',
-    'Units Sold', 'Exit Brokerage', 'Entry Brokerage Allocated', 'Days into Trade', 'Profit / Loss % (Net)',
+    '#', 'ETF Ticker', 'Theme', 'Exempt Theme', 'Signal Close Date', 'Entry Date', 'Entry Fill Price', 'Exit Date', 'Exit Fill Price',
+    'Units Sold', 'Exit Brokerage', 'Entry Brokerage Allocated', 'Days Held', 'Profit / Loss % (Net)',
     'Partial Exit', 'Initial Stop Price', 'Realized R-Multiple', 'Exit Trigger Reason'
   ]];
 
@@ -732,6 +738,7 @@ function exportTradeLogs(prefix) {
       chronologicalIndex,
       trade.ticker || '',
       trade.theme || '',
+      trade.exempt_theme || '',
       trade.signal_date || '',
       trade.entry_date || '',
       finiteNumber(trade.entry_price)?.toFixed(2) ?? '',
@@ -740,7 +747,7 @@ function exportTradeLogs(prefix) {
       finiteNumber(trade.units) ?? '',
       finiteNumber(trade.brokerage)?.toFixed(4) ?? '',
       finiteNumber(trade.entry_brokerage_allocated)?.toFixed(4) ?? '',
-      finiteNumber(trade.holding_days) ?? '',
+      finiteNumber(trade.days_held ?? trade.holding_days) ?? '',
       result === null ? '' : (result * 100).toFixed(4),
       trade.partial_exit ? 'yes' : 'no',
       finiteNumber(trade.initial_stop)?.toFixed(2) ?? '',
@@ -772,6 +779,7 @@ function updateWeightSlidersUI() {
   const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10);
   const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10);
   const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
+  const supertrendFactor = parseFloat(document.getElementById('sliderSupertrendFactor')?.value || 3.0);
 
   if (document.getElementById('labelW1')) document.getElementById('labelW1').textContent = `${w1}%`;
   if (document.getElementById('labelW3')) document.getElementById('labelW3').textContent = `${w3}%`;
@@ -781,6 +789,7 @@ function updateWeightSlidersUI() {
   if (document.getElementById('labelHardStop')) document.getElementById('labelHardStop').textContent = `${hardStop}%`;
   if (document.getElementById('labelTrailStop')) document.getElementById('labelTrailStop').textContent = `${trailStop}%`;
   if (document.getElementById('labelExitRank')) document.getElementById('labelExitRank').textContent = `Top ${exitRank}`;
+  if (document.getElementById('labelSupertrendFactor')) document.getElementById('labelSupertrendFactor').textContent = `${supertrendFactor.toFixed(1)}×`;
 
   const sum = w1 + w3 + w6 + w12;
   const badge = document.getElementById('weightSumBadge');
@@ -817,6 +826,22 @@ function updateWeightCapUI() {
   targetSlider.disabled = !enabled;
   triggerSlider.classList.toggle('opacity-40', !enabled);
   targetSlider.classList.toggle('opacity-40', !enabled);
+}
+
+function updateExitControlsUI() {
+  const legacyStopsEnabled = Boolean(document.getElementById('checkLegacyPercentStops')?.checked);
+  const supertrendEnabled = Boolean(document.getElementById('checkSupertrendExit')?.checked);
+  ['sliderHardStop', 'sliderTrailStop'].forEach(id => {
+    const slider = document.getElementById(id);
+    if (!slider) return;
+    slider.disabled = !legacyStopsEnabled;
+    slider.classList.toggle('opacity-40', !legacyStopsEnabled);
+  });
+  const factorSlider = document.getElementById('sliderSupertrendFactor');
+  if (factorSlider) {
+    factorSlider.disabled = !supertrendEnabled;
+    factorSlider.classList.toggle('opacity-40', !supertrendEnabled);
+  }
 }
 
 function autoNormalizeWeights() {
@@ -984,6 +1009,11 @@ async function runCustomBacktest() {
   const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10) / 100.0;
   const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10) / 100.0;
   const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
+  const exemptThemes = document.getElementById('checkExemptGoldSilver')?.checked ? ['gold', 'silver'] : [];
+  const supertrendExitEnabled = Boolean(document.getElementById('checkSupertrendExit')?.checked);
+  const supertrendFactor = parseFloat(document.getElementById('sliderSupertrendFactor')?.value || 3.0);
+  const legacyPercentStops = Boolean(document.getElementById('checkLegacyPercentStops')?.checked);
+  const legacyWeeklyBreak = Boolean(document.getElementById('checkLegacyWeeklyBreak')?.checked);
   const volAdj = Boolean(document.getElementById('checkVolAdj')?.checked);
   const weightCapEnabled = Boolean(document.getElementById('checkWeightCap')?.checked);
   const weightCapMax = parseInt(document.getElementById('sliderMaxWeightPct')?.value || 25, 10);
@@ -999,6 +1029,13 @@ async function runCustomBacktest() {
     initial_stop_pct: hardStop,
     trailing_stop_pct: trailStop,
     exit_rank: exitRank,
+    exit_rank_override_enabled: exitRank !== 6,
+    exempt_themes: exemptThemes,
+    supertrend_exit_enabled: supertrendExitEnabled,
+    supertrend_atr_period: 14,
+    supertrend_factor: supertrendFactor,
+    legacy_percent_stops: legacyPercentStops,
+    legacy_weekly_sma150_break: legacyWeeklyBreak,
     volatility_adjust: volAdj,
     weight_cap_enabled: weightCapEnabled,
     weight_cap_max_weight_pct: weightCapMax,
@@ -1730,7 +1767,7 @@ function initApp() {
   });
 
   // Custom Weightage Playground
-  ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderTrailStop', 'sliderExitRank'].forEach(id => {
+  ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderTrailStop', 'sliderExitRank', 'sliderSupertrendFactor'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', updateWeightSlidersUI);
   });
   ['sliderMaxWeightPct', 'sliderTrimToPct'].forEach(id => {
@@ -1738,6 +1775,10 @@ function initApp() {
   });
   document.getElementById('checkWeightCap')?.addEventListener('change', updateWeightCapUI);
   updateWeightCapUI();
+  ['checkLegacyPercentStops', 'checkSupertrendExit'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', updateExitControlsUI);
+  });
+  updateExitControlsUI();
 
   document.getElementById('btnAutoNormalize')?.addEventListener('click', (e) => {
     e.preventDefault();

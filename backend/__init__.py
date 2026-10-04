@@ -5,7 +5,7 @@ ETF Momentum Scanner & Backtester package.
 from .config import StrategyConfig, load_config
 from .data import CacheManager, align_universe, download_ticker, validate_series
 from .filters import check_regime, evaluate_etf_filters
-from .indicators import compute_all_indicators
+from .indicators import compute_all_indicators, compute_supertrend
 from .portfolio import (
     Position,
     check_daily_stop_triggered,
@@ -25,6 +25,7 @@ __all__ = [
     "validate_series",
     "align_universe",
     "compute_all_indicators",
+    "compute_supertrend",
     "evaluate_etf_filters",
     "check_regime",
     "compute_raw_score",

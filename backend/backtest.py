@@ -14,7 +14,7 @@ import pandas as pd
 from .config import StrategyConfig
 from .data import CacheManager, align_universe, download_regime_benchmarks, download_ticker
 from .filters import check_instrument_regime, evaluate_etf_filters, resolve_regime_symbol
-from .indicators import compute_all_indicators
+from .indicators import compute_all_indicators, compute_supertrend
 from .portfolio import (
     Position,
     build_weight_trim_order,
@@ -53,6 +53,7 @@ class Trade:
     entry_basis: float = 0.0
     brokerage: float = 0.0
     entry_brokerage_allocated: float = 0.0
+    exempt_theme: str = ""
 
 
 def _calculate_risk_to_reward(entry_price: float, exit_price: float, initial_stop: float) -> float:
@@ -86,7 +87,7 @@ class BacktestEngine:
         # Precompute indicators for all tickers up to full history
         self.indicators: Dict[str, pd.DataFrame] = {}
         for t, df in aligned_dfs.items():
-            self.indicators[t] = compute_all_indicators(
+            indicators = compute_all_indicators(
                 df,
                 lookbacks=self.cfg.ranking.lookbacks_days.model_dump(),
                 skip_recent_days=self.cfg.ranking.skip_recent_days,
@@ -94,6 +95,15 @@ class BacktestEngine:
                 atr_window=14,
                 atr_mode="simple"
             )
+            if self.cfg.exits.supertrend_exit.enabled:
+                indicators = indicators.join(
+                    compute_supertrend(
+                        df,
+                        atr_period=self.cfg.exits.supertrend_exit.atr_period,
+                        factor=self.cfg.exits.supertrend_exit.factor,
+                    )
+                )
+            self.indicators[t] = indicators
 
         self.universe_lookup = {r["ticker"]: r for _, r in self.universe_df.iterrows()}
         self.regime_symbols = {
@@ -243,6 +253,7 @@ class BacktestEngine:
                     signal_date=ord_info.get("signal_date"),
                     position_id=str(pos.metadata.get("position_id", f"{t}:{pos.entry_date}")),
                     partial_exit=is_partial_exit,
+                    exempt_theme=pos.exempt_theme,
                     realized_pnl=realized_pnl,
                     entry_basis=entry_basis,
                     brokerage=cost,
@@ -318,13 +329,26 @@ class BacktestEngine:
                 cash -= total_cash_needed
                 total_costs_paid += cost
 
-                # Determine initial & trailing stop using ATR known at signal time (yesterday's close)
+                # Initial Supertrend risk is fixed from the signal-close line;
+                # legacy stops continue to use the existing signal ATR/percent path.
                 signal_atr = ord_info.get("signal_atr", fill_price * 0.03)
-                init_stop, trail_stop = compute_stops_at_entry(fill_price, signal_atr, cfg)
+                signal_supertrend = ord_info.get("signal_supertrend")
+                init_stop, trail_stop = compute_stops_at_entry(
+                    fill_price,
+                    signal_atr,
+                    cfg,
+                    supertrend_line=signal_supertrend,
+                )
 
                 u_info = self.universe_lookup.get(t, {})
                 ac = u_info.get("asset_class", "equity_sectoral")
                 th = u_info.get("theme", "general")
+                normalized_theme = str(th or "").strip().casefold()
+                exempt_theme = (
+                    normalized_theme
+                    if cfg.exits.rank_exit.enabled and normalized_theme in cfg.exits.rank_exit.exempt_themes
+                    else ""
+                )
 
                 position_sequence += 1
                 position_id = f"{t}:{current_date.strftime('%Y-%m-%d')}:{position_sequence}"
@@ -339,6 +363,7 @@ class BacktestEngine:
                     atr_at_entry=signal_atr,
                     asset_class=ac,
                     theme=th,
+                    exempt_theme=exempt_theme,
                     metadata={
                         "position_id": position_id,
                         "initial_units": units,
@@ -365,7 +390,12 @@ class BacktestEngine:
                     c_val = pos.highest_close
 
                 atr_val = float(ind_df.loc[current_date, "ATR14"]) if (ind_df is not None and current_date in ind_df.index) else pos.atr_at_entry
-                update_position_stops(pos, c_val, atr_val, cfg)
+                if cfg.exits.legacy_percent_stops:
+                    update_position_stops(pos, c_val, atr_val, cfg)
+                elif c_val > pos.highest_close:
+                    # Keep the high-water mark current without applying a
+                    # disabled legacy trailing-stop rule.
+                    pos.highest_close = c_val
 
                 val = pos.units * c_val
                 market_value_positions += val
@@ -402,9 +432,27 @@ class BacktestEngine:
             stop_sell_tickers = set()
             for t, pos in positions.items():
                 t_df = self.aligned_dfs.get(t)
-                if t_df is not None and current_date in t_df.index:
-                    c_val = float(t_df.loc[current_date, "Close"])
-                    l_val = float(t_df.loc[current_date, "Low"])
+                ind_df = self.indicators.get(t)
+                if t_df is None or current_date not in t_df.index:
+                    continue
+                c_val = float(t_df.loc[current_date, "Close"])
+                l_val = float(t_df.loc[current_date, "Low"])
+
+                # Supertrend is evaluated first and always uses the ETF's own
+                # close, irrespective of the legacy close/low stop setting.
+                if cfg.exits.supertrend_exit.enabled and ind_df is not None and current_date in ind_df.index:
+                    supertrend_line = float(ind_df.loc[current_date, "supertrend"])
+                    if np.isfinite(supertrend_line) and c_val < supertrend_line:
+                        pending_orders.append({
+                            "ticker": t,
+                            "action": "SELL",
+                            "reason": "supertrend_exit",
+                            "signal_date": current_date,
+                        })
+                        stop_sell_tickers.add(t)
+                        continue
+
+                if cfg.exits.legacy_percent_stops:
                     triggered, stop_reason = check_daily_stop_triggered(
                         pos, c_val, l_val, cfg.exits.stop_check_price
                     )
@@ -420,7 +468,11 @@ class BacktestEngine:
             # ---------------------------------------------------------
             # 4. Weekly Trend Check (at week-end Close)
             # ---------------------------------------------------------
-            if is_week_end and cfg.exits.weekly_trend_break.enabled:
+            if (
+                is_week_end
+                and cfg.exits.legacy_weekly_sma150_break
+                and cfg.exits.weekly_trend_break.enabled
+            ):
                 for t, pos in positions.items():
                     if t in stop_sell_tickers:
                         continue
@@ -512,13 +564,22 @@ class BacktestEngine:
                 # Queue buys (order fills next open!)
                 for cand in buy_candidates:
                     t = cand["ticker"]
-                    atr_sig = float(self.indicators[t].loc[current_date, "ATR14"]) if current_date in self.indicators[t].index else 0.0
+                    indicator_row = self.indicators[t].loc[current_date] if current_date in self.indicators[t].index else None
+                    atr_sig = float(indicator_row["ATR14"]) if indicator_row is not None else 0.0
+                    signal_supertrend = (
+                        float(indicator_row["supertrend"])
+                        if cfg.exits.supertrend_exit.enabled
+                        and indicator_row is not None
+                        and "supertrend" in indicator_row
+                        else np.nan
+                    )
                     pending_orders.append({
                         "ticker": t,
                         "action": "BUY",
                         "reason": f"qualified_leader (rank #{cand['rank']})",
                         "target_weight": weights.get(t, 1.0 / cfg.portfolio.max_positions),
-                        "signal_atr": atr_sig
+                        "signal_atr": atr_sig,
+                        "signal_supertrend": signal_supertrend,
                     })
 
             # Close-based daily weight check. A full exit queued above wins over
@@ -567,6 +628,8 @@ class BacktestEngine:
                 "exit_reason": tr.exit_reason,
                 "partial_exit": tr.partial_exit,
                 "holding_days": tr.holding_days,
+                "days_held": tr.holding_days,
+                "exempt_theme": tr.exempt_theme,
                 "gross_return": tr.gross_return,
                 "net_return": tr.net_return,
                 "realized_pnl": tr.realized_pnl,

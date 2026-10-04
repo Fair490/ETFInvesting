@@ -25,6 +25,7 @@ class Position:
     atr_at_entry: float
     asset_class: str
     theme: str
+    exempt_theme: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -42,15 +43,26 @@ class Order:
 def compute_stops_at_entry(
     entry_price: float,
     atr: float,
-    cfg: StrategyConfig
+    cfg: StrategyConfig,
+    supertrend_line: Optional[float] = None,
 ) -> Tuple[float, float]:
-    """
-    Computes initial and trailing stops at time of entry.
-    """
+    """Compute entry stops, preserving the original risk anchor for R-multiples."""
+    if (
+        cfg.exits.supertrend_exit.enabled
+        and supertrend_line is not None
+        and np.isfinite(supertrend_line)
+        and supertrend_line > 0
+    ):
+        # The signal-close line is carried into the next-open entry. It remains
+        # the original 1R anchor even as later daily Supertrend values evolve.
+        return float(supertrend_line), float(supertrend_line)
+    if not cfg.exits.legacy_percent_stops:
+        return 0.0, 0.0
+
     init_cfg = cfg.exits.initial_stop
     trail_cfg = cfg.exits.trailing_stop
 
-    # Initial stop
+    # Legacy initial stop
     if init_cfg.mode == "atr" and not np.isnan(atr) and atr > 0:
         initial_stop = entry_price - init_cfg.atr_multiple * atr
     elif init_cfg.mode == "percent":
@@ -58,7 +70,7 @@ def compute_stops_at_entry(
     else:
         initial_stop = 0.0
 
-    # Trailing stop at entry
+    # Legacy trailing stop at entry
     if trail_cfg.mode == "atr" and not np.isnan(atr) and atr > 0:
         trailing_stop = entry_price - trail_cfg.atr_multiple * atr
     elif trail_cfg.mode == "percent":
@@ -290,7 +302,11 @@ def run_monthly_rebalance_selection(
     """
     max_positions = cfg.portfolio.max_positions
     entry_rank_limit = cfg.portfolio.entry_rank_limit
-    exit_rank = cfg.exits.rank_exit.exit_rank
+    exit_rank = (
+        cfg.exits.rank_exit.exit_rank
+        if cfg.exits.rank_exit.exit_rank_override_enabled
+        else 6
+    )
     rank_exit_enabled = cfg.exits.rank_exit.enabled
     max_per_theme = cfg.portfolio.max_per_theme
     max_per_class = cfg.portfolio.max_per_asset_class
@@ -308,13 +324,19 @@ def run_monthly_rebalance_selection(
     sell_orders: List[Dict[str, str]] = []
     retained_positions: Dict[str, Position] = {}
 
+    exempt_themes = {
+        str(theme).strip().casefold()
+        for theme in cfg.exits.rank_exit.exempt_themes
+        if str(theme).strip()
+    }
     for t, pos in current_positions.items():
         rk = rank_map.get(t, np.nan)
         is_elig = eligible_map.get(t, False)
+        theme = str(pos.theme or "").strip().casefold()
+        is_rank_exempt = theme in exempt_themes
 
-        if rank_exit_enabled and (np.isnan(rk) or rk > exit_rank or not is_elig):
-            reason = f"rank_exit (rank={rk:.0f} > {exit_rank})" if not np.isnan(rk) else "ineligible_or_missing"
-            sell_orders.append({"ticker": t, "reason": reason})
+        if rank_exit_enabled and not is_rank_exempt and (np.isnan(rk) or rk > exit_rank or not is_elig):
+            sell_orders.append({"ticker": t, "reason": "rank_exit"})
         else:
             retained_positions[t] = pos
 

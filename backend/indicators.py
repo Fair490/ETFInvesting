@@ -80,6 +80,94 @@ def compute_atr(
     return tr.rolling(window=window, min_periods=window).mean()
 
 
+def compute_supertrend(
+    df: pd.DataFrame,
+    atr_period: int = 14,
+    factor: float = 3.0,
+) -> pd.DataFrame:
+    """Compute a causal Supertrend line from one instrument's own OHLC bars.
+
+    ATR is delegated to ``compute_atr(..., mode="wilder")`` so the strategy has
+    one ATR implementation. At the first valid ATR bar, the trend is initialized
+    bullish and the line is the lower band. Thereafter the final bands ratchet
+    and the trend flips only when the close crosses the opposite final band.
+    The returned frame is indexed exactly like ``df`` and has NaNs until ATR is
+    available.
+    """
+    columns = ["supertrend", "supertrend_direction"]
+    if df.empty:
+        return pd.DataFrame(index=df.index, columns=columns, dtype=float)
+    if atr_period < 1 or not np.isfinite(factor) or factor <= 0:
+        raise ValueError("atr_period and factor must be positive")
+
+    high = pd.to_numeric(df["High"], errors="coerce")
+    low = pd.to_numeric(df["Low"], errors="coerce")
+    close = pd.to_numeric(df["Close"], errors="coerce")
+    atr = compute_atr(high, low, close, window=atr_period, mode="wilder")
+    midpoint = (high + low) / 2.0
+    basic_upper = midpoint + factor * atr
+    basic_lower = midpoint - factor * atr
+
+    upper = np.full(len(df), np.nan, dtype=float)
+    lower = np.full(len(df), np.nan, dtype=float)
+    line = np.full(len(df), np.nan, dtype=float)
+    direction = np.full(len(df), np.nan, dtype=float)
+    close_values = close.to_numpy(dtype=float)
+    atr_values = atr.to_numpy(dtype=float)
+    upper_values = basic_upper.to_numpy(dtype=float)
+    lower_values = basic_lower.to_numpy(dtype=float)
+    valid = np.flatnonzero(np.isfinite(atr_values))
+    if valid.size == 0:
+        return pd.DataFrame(
+            {"supertrend": line, "supertrend_direction": direction},
+            index=df.index,
+        )
+
+    first = int(valid[0])
+    upper[first] = upper_values[first]
+    lower[first] = lower_values[first]
+    direction[first] = 1.0
+    line[first] = lower[first]
+
+    for i in range(first + 1, len(df)):
+        if not np.isfinite(atr_values[i]) or not np.isfinite(close_values[i]):
+            continue
+        previous_close = close_values[i - 1]
+        previous_upper = upper[i - 1]
+        previous_lower = lower[i - 1]
+        if not all(np.isfinite(value) for value in (previous_close, previous_upper, previous_lower)):
+            upper[i] = upper_values[i]
+            lower[i] = lower_values[i]
+            direction[i] = direction[i - 1] if np.isfinite(direction[i - 1]) else 1.0
+            line[i] = lower[i] if direction[i] > 0 else upper[i]
+            continue
+
+        upper[i] = (
+            upper_values[i]
+            if upper_values[i] < previous_upper or previous_close > previous_upper
+            else previous_upper
+        )
+        lower[i] = (
+            lower_values[i]
+            if lower_values[i] > previous_lower or previous_close < previous_lower
+            else previous_lower
+        )
+
+        previous_direction = direction[i - 1]
+        if previous_direction > 0 and close_values[i] < lower[i]:
+            direction[i] = -1.0
+        elif previous_direction < 0 and close_values[i] > upper[i]:
+            direction[i] = 1.0
+        else:
+            direction[i] = previous_direction
+        line[i] = lower[i] if direction[i] > 0 else upper[i]
+
+    return pd.DataFrame(
+        {"supertrend": line, "supertrend_direction": direction},
+        index=df.index,
+    )
+
+
 def compute_all_indicators(
     df: pd.DataFrame,
     lookbacks: Dict[str, int] = None,

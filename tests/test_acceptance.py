@@ -259,6 +259,7 @@ def test_acceptance_7_unconstrained_top_1_reduction():
     cfg.portfolio.max_positions = 1
     cfg.portfolio.entry_rank_limit = 1
     cfg.exits.rank_exit.exit_rank = 1
+    cfg.exits.rank_exit.exit_rank_override_enabled = True
     cfg.exits.weekly_trend_break.enabled = False
     cfg.exits.initial_stop.mode = "none"
     cfg.exits.trailing_stop.mode = "none"

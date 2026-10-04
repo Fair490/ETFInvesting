@@ -144,30 +144,34 @@ A current asset-class cap is defined for `commodity` and `us_equity`; no separat
 
 ## 7. Exit rules
 
-Under the default `stop_check_price = close`, exit conditions are evaluated at the session close; the weekly rule is evaluated on the week's final benchmark session. A sell order fills at the **next available session's open**. If `stop_check_price` is changed to `low`, a stop uses that session's low instead. The open fill can be worse than a stop price if the market gaps down.
+The active `config/strategy_v1.yaml` remains baseline A: rank exit 6 with the rank-limit override off, no rank-exempt themes, Supertrend off, and both legacy exit paths on. The D comparison variant turns on the rank-10 override and gold/silver exemptions, enables Supertrend (ATR 14, factor 3), and disables both legacy paths. Exit signals are evaluated after the signal session's close and fill at the **next available session's open**. No sizing, entry filters, ranking, regime gate, transaction costs, or execution timing are changed.
 
 | Exit | Trigger | Review frequency |
 | --- | --- | --- |
-| **Rank exit** | Rank is missing, the holding is no longer rank-eligible, or rank is greater than the configured exit rank (default 6). | Month-end |
-| **Hard / initial stop** | The stop check price is at or below the effective stop, and the initial stop is the higher stop. | Every session |
-| **Trailing stop** | The stop check price is at or below the effective stop, and the trailing stop is the higher stop. | Every session |
-| **Weekly trend break** | On the final benchmark session of the week, the ETF's daily close is below its daily SMA150. | Weekly check |
-| **Optional weight trim** | When enabled, close-marked position weight is strictly above `max_weight_pct`; floor units to sell toward `trim_to_pct`. A queued full exit takes priority. | Every session |
+| **Rank exit** | A holding is unranked, ineligible, or ranked greater than the effective exit rank (6 in baseline A; 10 in D when `exit_rank_override_enabled` is true). | Month-end |
+| **Rank-exempt theme** | A held universe row whose theme is exactly `gold` or `silver` skips the entire rank review, including missing, ineligible, and rank-above-limit checks. It remains subject to daily exits and all portfolio limits. | Month-end review skipped |
+| **Supertrend exit** | The ETF's own daily close is strictly below its own daily Supertrend line. | Every session |
+| **Legacy hard / trailing stops** | Existing configured stop check is at or below the effective initial/trailing stop. | Every session, only when `legacy_percent_stops` is enabled |
+| **Legacy weekly trend break** | On the final benchmark session of the week, the ETF daily close is below its daily SMA150. | Weekly check, only when `legacy_weekly_sma150_break` is enabled |
+| **Optional weight trim** | When enabled, close-marked position weight is strictly above `max_weight_pct`; floor units to sell toward `trim_to_pct`. Any queued full exit takes priority. | Every session |
 
-### Initial and trailing stops
+### Rank retention and theme exemption
 
-- **Initial stop:** default `15%` below the entry fill price: `entry fill × (1 - 0.15)`.
-- **Trailing stop:** initialized `20%` below the entry fill price, then follows the highest daily close since entry: `highest close × (1 - 0.20)`.
-- The trailing stop can only move upward, never downward.
-- The effective stop is `max(initial_stop, trailing_stop)`; the higher stop level determines the trigger category. If the two stop levels are equal, current code labels the trigger `trailing_stop`.
-- `stop_check_price = close` by default, so a stop triggers when the session close is at or below the effective stop. If configured as `low`, the session low is used instead.
-- Daily stop checks run before the weekly trend check. If a daily stop is triggered, the weekly check for that position is skipped that session.
+The configured rank threshold controls only exits, not entries: `entry_rank_limit` remains 6. Under D's rank-10 override, a holding ranked 7–10 is retained and continues to occupy one of the six portfolio slots. It is not replaced merely because its rank is outside the entry band. Gold/silver exemption is based only on the universe row's normalized `theme` value; it does not exempt an ETF from Supertrend, legacy stops, weight trims, or any position/theme/asset-class cap. Exempt positions are included in retained-position, open-slot, theme, and asset-class counts.
 
-The weekly trend rule is named a “weekly trend break” because it is checked once per week; in the current implementation it compares the **daily close on the week’s final benchmark session** with the **daily 150-session SMA**. It does not calculate a 150-week moving average.
+### Daily Supertrend and initial risk
 
-### ATR stop option
+When enabled, Supertrend is calculated separately for each ETF from that ETF's own OHLC bars, with ATR calculated by the existing `compute_atr` function in Wilder mode (period 14) and a configurable factor (3 in D). No future bar is used. At the first valid ATR bar, the line is initialized on the lower band with an upward direction; thereafter the final bands ratchet and direction flips when the close crosses the opposite final band. Equality with the line is not a trigger; the close must be strictly below it to queue a sale.
 
-The configuration supports `mode: atr` as an alternative to percent stops. With that mode, a stop is set at entry fill minus `atr_multiple × ATR14` (default multiple 3). Trailing ATR stops use the highest close minus the configured ATR multiple and still may only move upward. The active v1 YAML uses percent stops, not ATR stops.
+The initial stop stored at entry is the Supertrend line on the **signal close** (the session before the next-open entry). That original value remains the initial-risk anchor for trade logs and R-multiples; subsequent daily Supertrend lines decide daily exits. A Supertrend sell takes priority over the legacy daily stop and over month-end rank review, queues one full sale for the next open, and suppresses duplicate full-sell orders and weight trims for that holding. A trim leaves the position's original initial stop and position identity unchanged.
+
+### Legacy stop paths
+
+`legacy_percent_stops` gates the existing initial/trailing-stop code path (baseline A retains the 15% / 20% parameters and keeps this path enabled; D disables it). When enabled, the initial stop is 15% below entry fill and the trailing stop is 20% below the highest daily close; configured ATR stop modes remain available on this legacy path. The trailing stop only moves upward. The effective stop is `max(initial_stop, trailing_stop)` and uses the configured `stop_check_price` (`close` by default, or `low`).
+
+`legacy_weekly_sma150_break` gates the existing once-weekly comparison against the daily SMA150. A daily Supertrend exit is checked first; if it triggers, legacy daily/weekly checks and the later month-end rank review are skipped for that holding. If Supertrend does not trigger, enabled legacy daily stops run before the weekly check; both daily exits run before rank review. D disables both legacy paths; baseline A and the baseline-preserving Custom Strategy Tester enable them.
+
+The previous weekly rule used the **daily close on the week's final benchmark session** against the **daily 150-session SMA**; it does not calculate a 150-week average.
 
 ## 8. Order fills, costs, and cash
 
@@ -184,53 +188,53 @@ The configuration supports `mode: atr` as an alternative to percent stops. With 
 
 ## 9. Trade-log calculations
 
-- The logged initial stop is the stop level captured at entry.
-- The realized signed R-multiple is based on slippage-adjusted fill prices and the original entry risk; brokerage is not deducted from this R-multiple:
+- `initial_stop` is the original stop captured at entry. With Supertrend enabled, it is the line from the signal close; later line values do not rewrite the R-risk anchor.
+- `days_held` is the calendar-day holding period for the exit event. `holding_days` remains available as a compatibility alias.
+- `exempt_theme` contains `gold` or `silver` when that theme was configured to bypass month-end rank review; otherwise it is empty. The ordinary `theme` field is always retained.
+- The realized signed R-multiple uses slippage-adjusted fill prices and the original entry risk; brokerage is not deducted from this R-multiple:
 
 ```text
 1R = entry fill price - initial stop
 R-multiple = (exit fill price - entry fill price) / 1R
 ```
 
-A positive result is a gain in R; a negative result is a loss in R. If there is no valid positive initial risk (for example, stops are disabled), the backend stores `0.0` and the UI displays the R:R as unavailable (`—`).
+A positive result is a gain in R; a negative result is a loss in R. If there is no valid positive initial risk (for example, the entry stop is unavailable), the backend stores `0.0` and the UI displays the R:R as unavailable (`—`).
 
-Every exit is stored as an **exit-event row**. A weight trim is labeled `weight_trim` and records the signal close date, next-open fill date/price, units sold, event P/L percentage, exit brokerage, allocated entry brokerage, and the original entry/stop fields. The remaining position keeps the same position ID and original entry/stop values. Event rows are not counted as separate completed trades: headline win rate, average win/loss, and profit factor count one result per position ID, and only positions with a final full-exit event count as completed round trips. For trimmed positions, all exit events' realized P/L and entry basis are aggregated; positions without trims keep the legacy v1 full-exit return calculation. Trim-only groups for positions still open at the end remain event rows but are excluded from closed round-trip statistics. The UI/CSV trade log shows each event row separately and labels event-level summaries as such.
-
-The UI normalizes verbose engine exit details into these audit badges: `rank_exit`, `hard_stop` (initial stop), `trailing_stop`, `weekly_trend_break`, and `weight_trim`.
+Every exit is stored as an **exit-event row**. The current normalized reasons are `rank_exit`, `supertrend_exit`, and `weight_trim`. Legacy stop/trend reasons (`stop_hit (initial_stop)`, `stop_hit (trailing_stop)`, and `weekly_trend_break`) appear only when their respective legacy flags are enabled. A trim records the signal close date, next-open fill date/price, units sold, event P/L percentage, exit brokerage, allocated entry brokerage, original entry/stop values, days held, and exempt theme. The remaining position keeps the same position ID and stop values; trims are not separate completed trades. Headline win rate, average win/loss, and profit factor count one result per position ID, and only positions with a final full-exit event count as completed round trips. The UI/CSV shows each exit-event row and labels event-level summaries as such.
 
 ## 10. Custom Strategy Tester overrides
 
-The Custom Strategy Tester changes the following v1 parameters per run:
+The tester starts from baseline-preserving exit defaults, matching active YAML A: rank exit 6 with `exit_rank_override_enabled` off; no rank-exempt themes; Supertrend disabled (factor starts at 3.0 and ATR period is fixed at 14); legacy 15%/20% stops enabled; legacy weekly SMA150 break enabled. These reproduce the pre-change exit behavior. The D settings are opt-in in the tester: set rank 10 (which turns the rank-limit override on), enable the gold/silver exemption, enable Supertrend, and turn off the two legacy switches.
 
-- Momentum weights for 1M / 3M / 6M / 12M (default controls: 10% / 40% / 30% / 20%). The UI normalizes weights to 100% before running.
-- Initial hard-stop percentage (default 15%).
-- Trailing-stop percentage (default 20%).
-- Monthly rank-exit threshold (default rank 6).
-- Volatility adjustment on/off (default on).
-- Optional single-ETF weight cap (default off), with a daily close trigger and trim target (default 25% / 16%). The trigger must be strictly above the target. When enabled, the same maximum weight is also applied as a ceiling to new entries.
+The tester also exposes:
 
-The tester sends `skip_recent_days = 0`. Universe eligibility, qualification filters, benchmark regime, monthly schedule, position limits, and execution costs otherwise use the v1 configuration. All controls other than the optional cap preserve the configured v1 rules.
+- Momentum weights for 1M / 3M / 6M / 12M (10% / 40% / 30% / 20% by default); the UI normalizes the weights to 100% before running.
+- Legacy initial-stop and trailing-stop percentages (15% / 20% by default), effective only when the legacy percentage-stop switch is enabled.
+- Monthly rank-exit threshold (rank 6 by default; selecting a value other than 6 enables the rank-limit override).
+- A fixed gold/silver rank-exemption toggle (off by default; only the two exact universe themes are accepted).
+- Daily Supertrend toggle (off by default), with Wilder ATR period 14 and factor 3.0 by default; the factor can be varied for experiments.
+- Legacy weekly SMA150-break toggle (on by default).
+- Volatility adjustment on/off (on by default).
+- Optional single-ETF weight cap (off by default), with a daily close trigger and trim target (25% / 16%). The trigger must be strictly above the target; when enabled, the same maximum weight also caps new entries.
+
+The tester sends `skip_recent_days = 0`. The rank exemption does not change entry selection or portfolio limits. Universe eligibility, qualification filters, benchmark regime, monthly schedule, position limits, execution costs, sizing, and fill timing otherwise use their configured v1 behavior. Weight-cap behavior remains independent and unchanged.
 
 ## 11. Configuration reference
 
-| Setting | v1 value |
-| --- | --- |
-| Strategy name | `etf_momentum_v1` |
-| Data history start | 2015-01-01 |
-| Benchmark | `^CRSLDX` (Nifty 500) |
-| Universe | `config/universe.csv` |
-| Minimum history | 260 sessions |
-| Minimum ADTV | ₹1 crore over 63 sessions |
-| Lookbacks | 21 / 63 / 126 / 252 sessions |
-| Weights | 0.10 / 0.40 / 0.30 / 0.20 |
-| Volatility adjustment | On; 126-session annualized volatility |
-| Qualification filters | SMA150, rising SMA150, SMA200, within 20% of 52-week high, positive 6M return |
-| Regime | Per-ticker mapped index close ≥ SMA200; Indian equities use `^CRSLDX`, international ETFs use their own index, gold/silver exempt |
-| Max positions / per-theme cap | 6 / 2 |
-| Single-ETF weight cap | Disabled by default; daily trigger 25%, trim target 16% |
-| Entry weight ceiling with cap enabled | Configured maximum weight; off when cap disabled |
-| Rank exit | Enabled; exit above rank 6 or if unranked/ineligible |
-| Initial / trailing stop | 15% / 20% |
-| Weekly trend exit | Enabled; daily close below daily SMA150 at weekly check |
-| Costs | 10 bps commission + 5 bps slippage per side |
-| Initial capital / backtest start | ₹1,000,000 / 2021-01-01 |
+| Setting | Active YAML (A: baseline) | D comparison variant | Custom Tester default |
+| --- | --- | --- | --- |
+| Strategy name | `etf_momentum_v1` | Same | `etf_momentum_v1` |
+| Data history start / benchmark | 2015-01-01 / `^CRSLDX` | Same | Same configured values |
+| Universe / minimum history / minimum ADTV | `config/universe.csv` / 260 sessions / ₹1 crore | Same | Same configured values |
+| Lookbacks / ranking weights | 21 / 63 / 126 / 252 sessions; 0.10 / 0.40 / 0.30 / 0.20 | Same | Same unless weights are edited |
+| Volatility adjustment | On; 126-session annualized volatility | Same | On by default |
+| Qualification filters | SMA150, rising SMA150, SMA200, within 20% of 52-week high, positive 6M return | Same | Same configured filters |
+| Regime | Per-ticker mapped index close ≥ SMA200; existing gold/silver regime exemption | Same | Same configured gate |
+| Max positions / entry rank / per-theme cap | 6 / 6 / 2 | Same | Same; ranks 7–10 are not entry candidates |
+| Single-ETF weight cap | Disabled; daily trigger 25%, trim target 16% | Same | Disabled by default; unchanged when enabled |
+| Rank exit | Enabled; override off, effective rank 6; no exemptions | Override on, rank 10; gold/silver skip rank review | Enabled; override off, rank 6; no exemptions |
+| Daily Supertrend | Disabled; ATR period 14, factor 3.0 retained | Enabled; own ETF OHLC, Wilder ATR(14), factor 3.0 | Disabled by default; factor control starts at 3.0 |
+| Legacy initial / trailing stops | Enabled at 15% / 20% | Parameters retained; `legacy_percent_stops: false` | Enabled by default at 15% / 20% |
+| Legacy weekly trend exit | Enabled; SMA150 | `legacy_weekly_sma150_break: false` | Enabled by default |
+| Costs / execution | 10 bps brokerage + 5 bps slippage per side; close signal / next-open fill | Same | Same configured values |
+| Initial capital / backtest start | ₹1,000,000 / 2021-01-01 | Same | Same configured values |

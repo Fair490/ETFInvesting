@@ -120,12 +120,23 @@ class WeeklyTrendBreakConfig(BaseModel):
 
 class RankExitConfig(BaseModel):
     enabled: bool = True
-    exit_rank: int = 10
+    exit_rank: int = Field(default=6, ge=1)
+    exit_rank_override_enabled: bool = False
+    exempt_themes: List[Literal["gold", "silver"]] = Field(default_factory=list)
+
+
+class SupertrendExitConfig(BaseModel):
+    enabled: bool = False
+    atr_period: int = Field(default=14, ge=1)
+    factor: float = Field(default=3.0, gt=0.0)
 
 
 class ExitsConfig(BaseModel):
     rank_exit: RankExitConfig = Field(default_factory=RankExitConfig)
     weekly_trend_break: WeeklyTrendBreakConfig = Field(default_factory=WeeklyTrendBreakConfig)
+    supertrend_exit: SupertrendExitConfig = Field(default_factory=SupertrendExitConfig)
+    legacy_percent_stops: bool = True
+    legacy_weekly_sma150_break: bool = True
     initial_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="atr", atr_multiple=3.0, percent=0.15))
     trailing_stop: StopConfig = Field(default_factory=lambda: StopConfig(mode="atr", atr_multiple=3.0, percent=0.20))
     stop_check_price: Literal["close", "low"] = "close"

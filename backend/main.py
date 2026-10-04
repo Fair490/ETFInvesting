@@ -6,7 +6,7 @@ Entrypoint for uvicorn:
 
 import argparse
 from datetime import datetime
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import numpy as np
 import pandas as pd
@@ -51,6 +51,13 @@ class CustomBacktestPayload(BaseModel):
     initial_stop_pct: float = 0.15
     trailing_stop_pct: float = 0.20
     exit_rank: int = 6
+    exit_rank_override_enabled: Optional[bool] = None
+    exempt_themes: List[Literal["gold", "silver"]] = Field(default_factory=list)
+    supertrend_exit_enabled: bool = False
+    supertrend_atr_period: int = Field(default=14, ge=1)
+    supertrend_factor: float = Field(default=3.0, gt=0.0)
+    legacy_percent_stops: bool = True
+    legacy_weekly_sma150_break: bool = True
     weight_cap_enabled: bool = False
     weight_cap_max_weight_pct: float = Field(default=25.0, gt=0.0, le=100.0)
     weight_cap_trim_to_pct: float = Field(default=16.0, gt=0.0, lt=100.0)
@@ -251,6 +258,15 @@ def api_backtest(force: bool = False) -> Dict[str, Any]:
                     "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
                     "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
                     "exit_rank": cfg.exits.rank_exit.exit_rank,
+                    "exit_rank_override_enabled": cfg.exits.rank_exit.exit_rank_override_enabled,
+                    "exempt_themes": cfg.exits.rank_exit.exempt_themes,
+                    "supertrend_exit": {
+                        "enabled": cfg.exits.supertrend_exit.enabled,
+                        "atr_period": cfg.exits.supertrend_exit.atr_period,
+                        "factor": cfg.exits.supertrend_exit.factor,
+                    },
+                    "legacy_percent_stops": cfg.exits.legacy_percent_stops,
+                    "legacy_weekly_sma150_break": cfg.exits.legacy_weekly_sma150_break,
                     "weight_cap": {
                         "enabled": cfg.weight_cap.enabled,
                         "max_weight_pct": cfg.weight_cap.max_weight_pct,
@@ -304,6 +320,18 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
         cfg.exits.trailing_stop.mode = "percent"
         cfg.exits.trailing_stop.percent = float(payload.trailing_stop_pct)
         cfg.exits.rank_exit.exit_rank = int(payload.exit_rank)
+        cfg.exits.rank_exit.exit_rank_override_enabled = (
+            bool(payload.exit_rank_override_enabled)
+            if payload.exit_rank_override_enabled is not None
+            else int(payload.exit_rank) != 6
+        )
+        cfg.exits.rank_exit.exempt_themes = list(payload.exempt_themes)
+        cfg.exits.supertrend_exit.enabled = bool(payload.supertrend_exit_enabled)
+        cfg.exits.supertrend_exit.atr_period = int(payload.supertrend_atr_period)
+        cfg.exits.supertrend_exit.factor = float(payload.supertrend_factor)
+        cfg.exits.legacy_percent_stops = bool(payload.legacy_percent_stops)
+        cfg.exits.legacy_weekly_sma150_break = bool(payload.legacy_weekly_sma150_break)
+        cfg.exits.weekly_trend_break.enabled = bool(payload.legacy_weekly_sma150_break)
         if payload.start_date:
             cfg.backtest.start = payload.start_date
 
@@ -363,6 +391,15 @@ def api_custom_backtest(payload: CustomBacktestPayload) -> Dict[str, Any]:
                 "initial_stop": f"{int(cfg.exits.initial_stop.percent * 100)}% Hard Stop",
                 "trailing_stop": f"{int(cfg.exits.trailing_stop.percent * 100)}% Trailing Stop",
                 "exit_rank": cfg.exits.rank_exit.exit_rank,
+                "exit_rank_override_enabled": cfg.exits.rank_exit.exit_rank_override_enabled,
+                "exempt_themes": cfg.exits.rank_exit.exempt_themes,
+                "supertrend_exit": {
+                    "enabled": cfg.exits.supertrend_exit.enabled,
+                    "atr_period": cfg.exits.supertrend_exit.atr_period,
+                    "factor": cfg.exits.supertrend_exit.factor,
+                },
+                "legacy_percent_stops": cfg.exits.legacy_percent_stops,
+                "legacy_weekly_sma150_break": cfg.exits.legacy_weekly_sma150_break,
                 "weight_cap": {
                     "enabled": cfg.weight_cap.enabled,
                     "max_weight_pct": cfg.weight_cap.max_weight_pct,

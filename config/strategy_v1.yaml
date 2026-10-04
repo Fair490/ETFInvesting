@@ -49,8 +49,18 @@ weight_cap:
   check_frequency: daily       # evaluated at close; fills at next open
 
 exits:
-  rank_exit:       {enabled: true, exit_rank: 6}
+  rank_exit:
+    enabled: true
+    exit_rank: 6
+    exit_rank_override_enabled: false
+    exempt_themes: []
   weekly_trend_break: {enabled: true, ma_days: 150}
+  supertrend_exit:
+    enabled: false
+    atr_period: 14
+    factor: 3.0
+  legacy_percent_stops: true
+  legacy_weekly_sma150_break: true
   initial_stop:
     mode: "percent"
     atr_multiple: 3.0

@@ -23,7 +23,7 @@ from .data import (
     validate_series,
 )
 from .filters import check_instrument_regime, check_regime, evaluate_etf_filters
-from .indicators import compute_all_indicators
+from .indicators import compute_all_indicators, compute_supertrend
 from .portfolio import (
     Position,
     check_daily_stop_triggered,
@@ -45,7 +45,12 @@ def load_universe(universe_path: str = "config/universe.csv") -> pd.DataFrame:
     return pd.read_csv(p)
 
 
-def load_holdings(holdings_path: Optional[str], universe_df: pd.DataFrame, cfg: StrategyConfig) -> Dict[str, Position]:
+def load_holdings(
+    holdings_path: Optional[str],
+    universe_df: pd.DataFrame,
+    cfg: StrategyConfig,
+    indicators_by_ticker: Optional[Dict[str, pd.DataFrame]] = None,
+) -> Dict[str, Position]:
     positions: Dict[str, Position] = {}
     if not holdings_path:
         return positions
@@ -67,8 +72,27 @@ def load_holdings(holdings_path: Optional[str], universe_df: pd.DataFrame, cfg: 
         ac = u_info.get("asset_class", "equity_sectoral")
         th = u_info.get("theme", "general")
 
-        # Initial stop defaults
-        init_s, trail_s = compute_stops_at_entry(entry_p, atr=entry_p * 0.03, cfg=cfg)
+        # Preserve the original signal-close Supertrend line when available.
+        signal_supertrend = None
+        ind_df = (indicators_by_ticker or {}).get(t)
+        if cfg.exits.supertrend_exit.enabled and ind_df is not None:
+            prior_rows = ind_df.loc[ind_df.index < entry_d]
+            if not prior_rows.empty and "supertrend" in prior_rows:
+                candidate = float(prior_rows.iloc[-1]["supertrend"])
+                if np.isfinite(candidate):
+                    signal_supertrend = candidate
+        init_s, trail_s = compute_stops_at_entry(
+            entry_p,
+            atr=entry_p * 0.03,
+            cfg=cfg,
+            supertrend_line=signal_supertrend,
+        )
+        normalized_theme = str(th or "").strip().casefold()
+        exempt_theme = (
+            normalized_theme
+            if cfg.exits.rank_exit.enabled and normalized_theme in cfg.exits.rank_exit.exempt_themes
+            else ""
+        )
 
         pos = Position(
             ticker=t,
@@ -80,7 +104,8 @@ def load_holdings(holdings_path: Optional[str], universe_df: pd.DataFrame, cfg: 
             highest_close=entry_p,
             atr_at_entry=entry_p * 0.03,
             asset_class=ac,
-            theme=th
+            theme=th,
+            exempt_theme=exempt_theme,
         )
         positions[t] = pos
     return positions
@@ -149,6 +174,14 @@ def run_scanner(
             skip_recent_days=cfg.ranking.skip_recent_days,
             vol_lookback=cfg.ranking.vol_lookback_days
         )
+        if cfg.exits.supertrend_exit.enabled:
+            ind = ind.join(
+                compute_supertrend(
+                    df,
+                    atr_period=cfg.exits.supertrend_exit.atr_period,
+                    factor=cfg.exits.supertrend_exit.factor,
+                )
+            )
         indicators_by_ticker[t] = ind
 
     # Latest common date
@@ -283,7 +316,7 @@ def run_scanner(
     console.print(table)
 
     # Output 3: Action List
-    holdings = load_holdings(holdings_path, universe_df, cfg)
+    holdings = load_holdings(holdings_path, universe_df, cfg, indicators_by_ticker=indicators_by_ticker)
     holdings_actions = []
 
     # Update stops and check triggers for holdings
@@ -294,26 +327,52 @@ def run_scanner(
             c_val = float(r_t["Close"])
             l_val = float(r_t["Low"])
             atr_val = float(r_t.get("ATR14", c_val * 0.02))
-            update_position_stops(pos, c_val, atr_val, cfg)
+            supertrend_line = float(r_t.get("supertrend", np.nan))
+            display_stop = supertrend_line if cfg.exits.supertrend_exit.enabled and np.isfinite(supertrend_line) else pos.trailing_stop
+            if cfg.exits.supertrend_exit.enabled and not cfg.exits.legacy_percent_stops and np.isfinite(supertrend_line):
+                pos.trailing_stop = supertrend_line
 
-            # Daily stop trigger
-            hit_stop, stop_reason = check_daily_stop_triggered(pos, c_val, l_val, cfg.exits.stop_check_price)
-            if hit_stop:
-                holdings_actions.append({"ticker": t, "action": "SELL", "reason": f"stop_hit ({stop_reason})", "stop": pos.trailing_stop})
+            # New daily Supertrend has priority over all legacy and rank exits.
+            if (
+                cfg.exits.supertrend_exit.enabled
+                and np.isfinite(supertrend_line)
+                and c_val < supertrend_line
+            ):
+                holdings_actions.append({"ticker": t, "action": "SELL", "reason": "supertrend_exit", "stop": supertrend_line})
                 continue
 
-            # Weekly trend check (check if latest_date is week end)
+            if cfg.exits.legacy_percent_stops:
+                update_position_stops(pos, c_val, atr_val, cfg)
+                display_stop = pos.trailing_stop
+            elif c_val > pos.highest_close:
+                pos.highest_close = c_val
+
+            # Legacy daily percent / ATR stops remain independently switchable.
+            if cfg.exits.legacy_percent_stops:
+                hit_stop, stop_reason = check_daily_stop_triggered(pos, c_val, l_val, cfg.exits.stop_check_price)
+                if hit_stop:
+                    holdings_actions.append({"ticker": t, "action": "SELL", "reason": f"stop_hit ({stop_reason})", "stop": pos.trailing_stop})
+                    continue
+
+            # Weekly trend check is retained only behind its legacy flag.
             is_weekend = latest_date.dayofweek >= 4 or True  # can be checked on scan day
             sma150 = float(r_t.get("sma_150", np.nan))
-            if is_weekend and check_weekly_trend_break(pos, c_val, sma150, cfg.exits.weekly_trend_break.enabled):
-                holdings_actions.append({"ticker": t, "action": "SELL", "reason": "weekly_trend_break", "stop": pos.trailing_stop})
+            if (
+                is_weekend
+                and cfg.exits.legacy_weekly_sma150_break
+                and cfg.exits.weekly_trend_break.enabled
+                and check_weekly_trend_break(pos, c_val, sma150, True)
+            ):
+                holdings_actions.append({"ticker": t, "action": "SELL", "reason": "weekly_trend_break", "stop": display_stop})
                 continue
 
     # Monthly rebalance selection
+    daily_exit_tickers = {action["ticker"] for action in holdings_actions}
+    active_holdings = {ticker: pos for ticker, pos in holdings.items() if ticker not in daily_exit_tickers}
     sell_orders, buy_candidates, skip_reasons = run_monthly_rebalance_selection(
         ranked_df=ranked_df,
         filter_results=filter_results,
-        current_positions=holdings,
+        current_positions=active_holdings,
         regime_ok=regime_by_ticker,
         cfg=cfg
     )
