@@ -1,6 +1,7 @@
 import './style.css';
 import Chart from 'chart.js/auto';
 import { createIcons, icons } from 'lucide';
+import { normalizeWeightPercentages } from './weight-normalization.js';
 
 // ==========================================
 // Global Application State
@@ -844,26 +845,38 @@ function updateExitControlsUI() {
   }
 }
 
+function markCustomCriteriaChanged() {
+  if (isCustomBacktesting) return;
+  const status = document.getElementById('customResultStatus');
+  if (!status) return;
+
+  status.textContent = lastCustomResult
+    ? 'Criteria changed since the last result. Run a new custom simulation to refresh it.'
+    : 'Criteria updated. Run a custom simulation to see results.';
+  status.classList.remove('text-rose-400');
+  status.classList.add('text-gray-400');
+}
+
 function autoNormalizeWeights() {
-  let w1 = parseFloat(document.getElementById('sliderW1')?.value || 10);
-  let w3 = parseFloat(document.getElementById('sliderW3')?.value || 40);
-  let w6 = parseFloat(document.getElementById('sliderW6')?.value || 30);
-  let w12 = parseFloat(document.getElementById('sliderW12')?.value || 20);
+  const ids = ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12'];
+  const weights = ids.map(id => parseFloat(document.getElementById(id)?.value || 0));
+  const normalized = normalizeWeightPercentages(weights);
+  if (!normalized) {
+    const status = document.getElementById('customResultStatus');
+    if (status) {
+      status.textContent = 'Set at least one momentum weight above zero before running a simulation.';
+      status.classList.remove('text-gray-400');
+      status.classList.add('text-rose-400');
+    }
+    return false;
+  }
 
-  const total = w1 + w3 + w6 + w12;
-  if (total <= 0) return;
-
-  const n1 = Math.round((w1 / total) * 100);
-  const n3 = Math.round((w3 / total) * 100);
-  const n6 = Math.round((w6 / total) * 100);
-  const n12 = 100 - (n1 + n3 + n6); // ensure exactly 100%
-
-  document.getElementById('sliderW1').value = n1;
-  document.getElementById('sliderW3').value = n3;
-  document.getElementById('sliderW6').value = n6;
-  document.getElementById('sliderW12').value = n12;
-
+  ids.forEach((id, index) => {
+    const slider = document.getElementById(id);
+    if (slider) slider.value = String(normalized[index]);
+  });
   updateWeightSlidersUI();
+  return true;
 }
 
 function applyPresetWeights(presetKey) {
@@ -986,65 +999,72 @@ async function runCustomBacktest() {
   const btn = document.getElementById('btnRunCustomBacktest');
   const btnText = document.getElementById('btnRunCustomBtText');
   const icon = document.getElementById('iconCustomBt');
-
-  if (btn) btn.disabled = true;
-  if (btnText) btnText.textContent = 'Simulating Custom Run...';
-  if (icon) icon.className = 'w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin';
-
-  // Read inputs
-  let w1 = parseInt(document.getElementById('sliderW1')?.value || 10, 10);
-  let w3 = parseInt(document.getElementById('sliderW3')?.value || 40, 10);
-  let w6 = parseInt(document.getElementById('sliderW6')?.value || 30, 10);
-  let w12 = parseInt(document.getElementById('sliderW12')?.value || 20, 10);
-
-  const total = w1 + w3 + w6 + w12;
-  if (total !== 100) {
-    autoNormalizeWeights();
-    w1 = parseInt(document.getElementById('sliderW1').value, 10);
-    w3 = parseInt(document.getElementById('sliderW3').value, 10);
-    w6 = parseInt(document.getElementById('sliderW6').value, 10);
-    w12 = parseInt(document.getElementById('sliderW12').value, 10);
-  }
-
-  const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10) / 100.0;
-  const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10) / 100.0;
-  const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
-  const exemptThemes = document.getElementById('checkExemptGoldSilver')?.checked ? ['gold', 'silver'] : [];
-  const supertrendExitEnabled = Boolean(document.getElementById('checkSupertrendExit')?.checked);
-  const supertrendFactor = parseFloat(document.getElementById('sliderSupertrendFactor')?.value || 3.0);
-  const legacyPercentStops = Boolean(document.getElementById('checkLegacyPercentStops')?.checked);
-  const legacyWeeklyBreak = Boolean(document.getElementById('checkLegacyWeeklyBreak')?.checked);
-  const volAdj = Boolean(document.getElementById('checkVolAdj')?.checked);
-  const weightCapEnabled = Boolean(document.getElementById('checkWeightCap')?.checked);
-  const weightCapMax = parseInt(document.getElementById('sliderMaxWeightPct')?.value || 25, 10);
-  const weightCapTarget = parseInt(document.getElementById('sliderTrimToPct')?.value || 16, 10);
-  const stratName = document.getElementById('customName')?.value.trim() || `Custom (${w1}/${w3}/${w6}/${w12})`;
-
-  const payload = {
-    name: stratName,
-    w1: w1 / 100.0,
-    w3: w3 / 100.0,
-    w6: w6 / 100.0,
-    w12: w12 / 100.0,
-    initial_stop_pct: hardStop,
-    trailing_stop_pct: trailStop,
-    exit_rank: exitRank,
-    exit_rank_override_enabled: exitRank !== 6,
-    exempt_themes: exemptThemes,
-    supertrend_exit_enabled: supertrendExitEnabled,
-    supertrend_atr_period: 14,
-    supertrend_factor: supertrendFactor,
-    legacy_percent_stops: legacyPercentStops,
-    legacy_weekly_sma150_break: legacyWeeklyBreak,
-    volatility_adjust: volAdj,
-    weight_cap_enabled: weightCapEnabled,
-    weight_cap_max_weight_pct: weightCapMax,
-    weight_cap_trim_to_pct: weightCapTarget,
-    weight_cap_check_frequency: 'daily',
-    skip_recent_days: 0
-  };
+  const status = document.getElementById('customResultStatus');
+  const resultsSection = document.getElementById('customResultsSection');
 
   try {
+    if (btn) btn.disabled = true;
+    if (btnText) btnText.textContent = 'Simulating Custom Run...';
+    if (icon) icon.className = 'w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin';
+    if (resultsSection) resultsSection.classList.remove('hidden');
+    if (status) {
+      status.textContent = 'Running a backtest with the selected criteria…';
+      status.classList.remove('text-rose-400');
+      status.classList.add('text-gray-400');
+    }
+
+    // Read and validate inputs inside the guarded section so an invalid
+    // control value can never leave the tester stuck in its loading state.
+    const weightIds = ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12'];
+    let weights = weightIds.map(id => parseInt(document.getElementById(id)?.value || 0, 10));
+    const weightTotal = weights.reduce((sum, value) => sum + value, 0);
+    if (!Number.isFinite(weightTotal) || weightTotal <= 0) {
+      throw new Error('Set at least one momentum weight above zero.');
+    }
+    if (weightTotal !== 100) {
+      if (!autoNormalizeWeights()) throw new Error('Momentum weights could not be normalized.');
+      weights = weightIds.map(id => parseInt(document.getElementById(id)?.value || 0, 10));
+    }
+    const [w1, w3, w6, w12] = weights;
+
+    const hardStop = parseInt(document.getElementById('sliderHardStop')?.value || 15, 10) / 100.0;
+    const trailStop = parseInt(document.getElementById('sliderTrailStop')?.value || 20, 10) / 100.0;
+    const exitRank = parseInt(document.getElementById('sliderExitRank')?.value || 6, 10);
+    const exemptThemes = document.getElementById('checkExemptGoldSilver')?.checked ? ['gold', 'silver'] : [];
+    const supertrendExitEnabled = Boolean(document.getElementById('checkSupertrendExit')?.checked);
+    const supertrendFactor = parseFloat(document.getElementById('sliderSupertrendFactor')?.value || 3.0);
+    const legacyPercentStops = Boolean(document.getElementById('checkLegacyPercentStops')?.checked);
+    const legacyWeeklyBreak = Boolean(document.getElementById('checkLegacyWeeklyBreak')?.checked);
+    const volAdj = Boolean(document.getElementById('checkVolAdj')?.checked);
+    const weightCapEnabled = Boolean(document.getElementById('checkWeightCap')?.checked);
+    const weightCapMax = parseInt(document.getElementById('sliderMaxWeightPct')?.value || 25, 10);
+    const weightCapTarget = parseInt(document.getElementById('sliderTrimToPct')?.value || 16, 10);
+    const stratName = document.getElementById('customName')?.value.trim() || `Custom (${w1}/${w3}/${w6}/${w12})`;
+
+    const payload = {
+      name: stratName,
+      w1: w1 / 100.0,
+      w3: w3 / 100.0,
+      w6: w6 / 100.0,
+      w12: w12 / 100.0,
+      initial_stop_pct: hardStop,
+      trailing_stop_pct: trailStop,
+      exit_rank: exitRank,
+      exit_rank_override_enabled: exitRank !== 6,
+      exempt_themes: exemptThemes,
+      supertrend_exit_enabled: supertrendExitEnabled,
+      supertrend_atr_period: 14,
+      supertrend_factor: supertrendFactor,
+      legacy_percent_stops: legacyPercentStops,
+      legacy_weekly_sma150_break: legacyWeeklyBreak,
+      volatility_adjust: volAdj,
+      weight_cap_enabled: weightCapEnabled,
+      weight_cap_max_weight_pct: weightCapMax,
+      weight_cap_trim_to_pct: weightCapTarget,
+      weight_cap_check_frequency: 'daily',
+      skip_recent_days: 0
+    };
+
     const res = await fetch('/api/backtest/custom', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1057,15 +1077,24 @@ async function runCustomBacktest() {
     }
 
     const data = await res.json();
+    if (!data || !data.metrics || !Array.isArray(data.equity_curve) || !Array.isArray(data.trades)) {
+      throw new Error('The server response did not contain backtest results. Please try again.');
+    }
     renderCustomSimulationResults(data, 'run');
-    const resultsSection = document.getElementById('customResultsSection');
     if (resultsSection) resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-    // Refresh compare logs in background
+    // Refresh compare logs in background.
     loadCompareLogs();
   } catch (err) {
+    const message = err?.message || String(err);
     console.error('Custom backtest failed:', err);
-    alert(`Simulation failed: ${err.message}`);
+    if (resultsSection) resultsSection.classList.remove('hidden');
+    if (status) {
+      status.textContent = `Custom simulation failed: ${message}`;
+      status.classList.remove('text-gray-400');
+      status.classList.add('text-rose-400');
+    }
+    alert(`Simulation failed: ${message}`);
   } finally {
     isCustomBacktesting = false;
     if (btn) btn.disabled = false;
@@ -1768,28 +1797,46 @@ function initApp() {
 
   // Custom Weightage Playground
   ['sliderW1', 'sliderW3', 'sliderW6', 'sliderW12', 'sliderHardStop', 'sliderTrailStop', 'sliderExitRank', 'sliderSupertrendFactor'].forEach(id => {
-    document.getElementById(id)?.addEventListener('input', updateWeightSlidersUI);
+    document.getElementById(id)?.addEventListener('input', () => {
+      updateWeightSlidersUI();
+      markCustomCriteriaChanged();
+    });
   });
   ['sliderMaxWeightPct', 'sliderTrimToPct'].forEach(id => {
-    document.getElementById(id)?.addEventListener('input', updateWeightCapUI);
+    document.getElementById(id)?.addEventListener('input', () => {
+      updateWeightCapUI();
+      markCustomCriteriaChanged();
+    });
   });
-  document.getElementById('checkWeightCap')?.addEventListener('change', updateWeightCapUI);
+  document.getElementById('checkWeightCap')?.addEventListener('change', () => {
+    updateWeightCapUI();
+    markCustomCriteriaChanged();
+  });
   updateWeightCapUI();
   ['checkLegacyPercentStops', 'checkSupertrendExit'].forEach(id => {
-    document.getElementById(id)?.addEventListener('change', updateExitControlsUI);
+    document.getElementById(id)?.addEventListener('change', () => {
+      updateExitControlsUI();
+      markCustomCriteriaChanged();
+    });
+  });
+  ['checkExemptGoldSilver', 'checkLegacyWeeklyBreak', 'checkVolAdj'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', markCustomCriteriaChanged);
   });
   updateExitControlsUI();
 
   document.getElementById('btnAutoNormalize')?.addEventListener('click', (e) => {
     e.preventDefault();
     autoNormalizeWeights();
+    markCustomCriteriaChanged();
   });
 
   document.getElementById('presetWeightsSelect')?.addEventListener('change', (e) => {
     if (e.target.value !== 'custom') {
       applyPresetWeights(e.target.value);
+      markCustomCriteriaChanged();
     }
   });
+  document.getElementById('customName')?.addEventListener('input', markCustomCriteriaChanged);
 
   document.getElementById('btnRunCustomBacktest')?.addEventListener('click', (e) => {
     e.preventDefault();
